@@ -3,15 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, randomUUID, createCipheriv, createDecipheriv } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { openDatabase } from './src/database.js';
 import { pixKeyError } from './public/pix-validation.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const DATA = path.join(ROOT, 'data');
 fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
-const DB_PATH = process.env.DIVIDA_DB_PATH || path.join(DATA, 'divida.sqlite');
-fs.mkdirSync(path.dirname(path.resolve(DB_PATH)), { recursive: true, mode: 0o700 });
 
 function encryptionKey() {
   const supplied = process.env.DIVIDA_ENCRYPTION_KEY;
@@ -37,10 +35,7 @@ function encryptionKey() {
   }
 }
 const DATA_KEY = encryptionKey();
-const db = new DatabaseSync(DB_PATH);
-db.exec(`
-${fs.readFileSync(path.join(ROOT, 'src', 'schema.sql'), 'utf8')}
-`);
+const db = await openDatabase(ROOT);
 
 const categories = new Set(['Mercado', 'Alimentação', 'Transporte', 'Hospedagem', 'Lazer', 'Outros']);
 const keyTypes = new Set(['CPF', 'CNPJ', 'Celular', 'E-mail', 'Aleatória']);
@@ -69,11 +64,7 @@ function decrypt(value) {
   decipher.setAuthTag(Buffer.from(tag, 'base64url'));
   return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
 }
-function transact(callback) {
-  db.exec('BEGIN IMMEDIATE');
-  try { const result = callback(); db.exec('COMMIT'); return result; }
-  catch (error) { db.exec('ROLLBACK'); throw error; }
-}
+const transact = (callback) => db.transact(callback);
 
 const ipWindows = new Map();
 function rateLimit(req, key, max = 30) {
@@ -102,36 +93,36 @@ function setSessionCookie(req, res, token, previousName = '') {
     headers.push(`${previousName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
   res.setHeader('Set-Cookie', headers);
 }
-function readSession(req, res) {
+async function readSession(req, res) {
   const jar = cookies(req);
   const candidates = [['divida_sid', jar.divida_sid], ...Object.entries(jar).filter(([name]) => name !== 'divida_sid')];
   for (const [name, token] of candidates) {
     if (!token || token.length > 128) continue;
     const hash = digest(token);
-    const row = db.prepare('SELECT token_hash FROM device_sessions WHERE token_hash = ? AND expires_at > ?').get(hash, now());
+    const row = await db.prepare('SELECT token_hash FROM device_sessions WHERE token_hash = ? AND expires_at > ?').get(hash, now());
     if (!row) continue;
     if (name !== 'divida_sid' && res) setSessionCookie(req, res, token, name);
     return { hash };
   }
   return null;
 }
-function ensureSession(req, res) {
-  const old = readSession(req, res);
+async function ensureSession(req, res) {
+  const old = await readSession(req, res);
   if (old) return old;
   const token = newToken();
   const hash = digest(token);
   const timestamp = now();
-  db.prepare('INSERT INTO device_sessions (token_hash, created_at, expires_at) VALUES (?,?,?)').run(hash, timestamp, new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString());
+  await db.prepare('INSERT INTO device_sessions (token_hash, created_at, expires_at) VALUES (?,?,?)').run(hash, timestamp, new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString());
   setSessionCookie(req, res, token);
   return { hash };
 }
-function requireDevice(req, res) {
-  const session = readSession(req, res);
+async function requireDevice(req, res) {
+  const session = await readSession(req, res);
   if (!session) throw httpError(401, 'Sua sessão não está disponível. Entre no grupo novamente pelo convite.');
   return session;
 }
-function requireMember(session, groupId) {
-  const member = db.prepare(`SELECT p.id, p.name, p.role, p.group_id AS groupId
+async function requireMember(session, groupId) {
+  const member = await db.prepare(`SELECT p.id, p.name, p.role, p.group_id AS groupId
     FROM device_participants dp JOIN participants p ON p.id = dp.participant_id
     JOIN groups g ON g.id = p.group_id
     WHERE dp.device_token_hash = ? AND p.group_id = ? AND g.archived_at IS NULL`).get(session.hash, groupId);
@@ -196,18 +187,18 @@ function buildSettlement(participants, expenses) {
   }
   return { totalCents, balances: Object.fromEntries(balances), transfers };
 }
-function groupDetail(groupId, current) {
-  const group = db.prepare('SELECT id, name, created_at AS createdAt FROM groups WHERE id = ? AND archived_at IS NULL').get(groupId);
+async function groupDetail(groupId, current) {
+  const group = await db.prepare('SELECT id, name, created_at AS createdAt FROM groups WHERE id = ? AND archived_at IS NULL').get(groupId);
   if (!group) throw httpError(404, 'Grupo não encontrado.');
-  const participants = db.prepare(`SELECT p.id, p.name, p.role, p.created_at AS createdAt,
+  const participants = (await db.prepare(`SELECT p.id, p.name, p.role, p.created_at AS createdAt,
     EXISTS(SELECT 1 FROM pix_details px WHERE px.participant_id = p.id) AS hasPix
-    FROM participants p WHERE p.group_id = ? ORDER BY p.created_at, p.id`).all(groupId)
+    FROM participants p WHERE p.group_id = ? ORDER BY p.created_at, p.id`).all(groupId))
     .map((person) => ({ ...person, hasPix: Boolean(person.hasPix) }));
-  const rawExpenses = db.prepare(`SELECT e.id, e.payer_id AS payerId, e.created_by AS createdBy,
+  const rawExpenses = await db.prepare(`SELECT e.id, e.payer_id AS payerId, e.created_by AS createdBy,
     e.description, e.category, e.amount_cents AS amountCents, e.expense_date AS date,
     e.created_at AS createdAt, e.updated_at AS updatedAt
     FROM expenses e WHERE e.group_id = ? ORDER BY e.expense_date DESC, e.created_at DESC`).all(groupId);
-  const shares = db.prepare(`SELECT s.expense_id AS expenseId, s.participant_id AS participantId, s.share_cents AS shareCents
+  const shares = await db.prepare(`SELECT s.expense_id AS expenseId, s.participant_id AS participantId, s.share_cents AS shareCents
     FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.group_id = ?`).all(groupId);
   const sharesByExpense = new Map();
   for (const share of shares) {
@@ -220,14 +211,14 @@ function groupDetail(groupId, current) {
     participants: participants.map((person) => ({ ...person, ...settlement.balances[person.id] })),
     expenses: expenses.slice(0, 100), ...settlement };
 }
-function makeInvite(groupId, creatorId) {
+async function makeInvite(groupId, creatorId) {
   const code = inviteCode();
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-  db.prepare('INSERT INTO invites (code_hash, group_id, created_by, expires_at, created_at) VALUES (?,?,?,?,?)')
+  await db.prepare('INSERT INTO invites (code_hash, group_id, created_by, expires_at, created_at) VALUES (?,?,?,?,?)')
     .run(digest(code), groupId, creatorId, expiresAt, now());
   return { code, expiresAt };
 }
-function parseExpense(body, groupId) {
+async function parseExpense(body, groupId) {
   const description = clampText(body.description, 1, 120, 'A descrição');
   const category = clampText(body.category, 1, 32, 'A categoria');
   if (!categories.has(category)) throw httpError(400, 'Escolha uma categoria válida.');
@@ -237,8 +228,8 @@ function parseExpense(body, groupId) {
   const payerId = typeof body.payerId === 'string' ? body.payerId : '';
   const participantIds = Array.isArray(body.participantIds) ? [...new Set(body.participantIds.filter((id) => typeof id === 'string'))] : [];
   if (!payerId || participantIds.length < 1 || participantIds.length > 100) throw httpError(400, 'Selecione quem pagou e pelo menos uma pessoa para dividir.');
-  const valid = db.prepare('SELECT id FROM participants WHERE group_id = ? AND id IN (' + [...new Set([payerId, ...participantIds])].map(() => '?').join(',') + ')')
-    .all(groupId, ...new Set([payerId, ...participantIds])).map((row) => row.id);
+  const valid = (await db.prepare('SELECT id FROM participants WHERE group_id = ? AND id IN (' + [...new Set([payerId, ...participantIds])].map(() => '?').join(',') + ')')
+    .all(groupId, ...new Set([payerId, ...participantIds]))).map((row) => row.id);
   if (valid.length !== new Set([payerId, ...participantIds]).size) throw httpError(400, 'Uma das pessoas selecionadas não pertence a este grupo.');
   participantIds.sort((a, b) => a.localeCompare(b));
   const base = Math.floor(amountCents / participantIds.length);
@@ -253,10 +244,10 @@ async function handleApi(req, res, url) {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) rateLimit(req, 'writes', 120);
   const parts = url.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
   const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readJson(req) : {};
-  const session = method === 'POST' && ['/api/groups', '/api/invites/join', '/api/invites/resolve'].includes(url.pathname) ? null : requireDevice(req, res);
+  const session = method === 'POST' && ['/api/groups', '/api/invites/join', '/api/invites/resolve'].includes(url.pathname) ? null : await requireDevice(req, res);
 
   if (method === 'GET' && url.pathname === '/api/session') {
-    const groups = db.prepare(`SELECT g.id, g.name, g.created_at AS createdAt, p.id AS participantId, p.name AS participantName, p.role,
+    const groups = await db.prepare(`SELECT g.id, g.name, g.created_at AS createdAt, p.id AS participantId, p.name AS participantName, p.role,
       (SELECT COUNT(*) FROM participants countp WHERE countp.group_id = g.id) AS participantCount,
       (SELECT COALESCE(SUM(e.amount_cents), 0) FROM expenses e WHERE e.group_id = g.id) AS totalCents
       FROM device_participants dp JOIN participants p ON p.id = dp.participant_id
@@ -268,21 +259,21 @@ async function handleApi(req, res, url) {
   if (method === 'POST' && url.pathname === '/api/groups') {
     const name = clampText(body.name, 2, 80, 'O nome do grupo');
     const participantName = clampText(body.participantName, 1, 60, 'Seu nome');
-    const device = ensureSession(req, res);
+    const device = await ensureSession(req, res);
     const groupId = randomUUID(); const participantId = randomUUID(); const timestamp = now();
-    const invite = transact(() => {
-      db.prepare('INSERT INTO groups (id, name, created_at) VALUES (?,?,?)').run(groupId, name, timestamp);
-      db.prepare('INSERT INTO participants (id, group_id, name, role, created_at) VALUES (?,?,?,\'admin\',?)').run(participantId, groupId, participantName, timestamp);
-      db.prepare('INSERT INTO device_participants (device_token_hash, participant_id) VALUES (?,?)').run(device.hash, participantId);
-      return makeInvite(groupId, participantId);
+    const invite = await transact(async () => {
+      await db.prepare('INSERT INTO groups (id, name, created_at) VALUES (?,?,?)').run(groupId, name, timestamp);
+      await db.prepare('INSERT INTO participants (id, group_id, name, role, created_at) VALUES (?,?,?,\'admin\',?)').run(participantId, groupId, participantName, timestamp);
+      await db.prepare('INSERT INTO device_participants (device_token_hash, participant_id) VALUES (?,?)').run(device.hash, participantId);
+      return await makeInvite(groupId, participantId);
     });
-    return json(res, 201, { group: groupDetail(groupId, { id: participantId, name: participantName, role: 'admin' }), invite });
+    return json(res, 201, { group: await groupDetail(groupId, { id: participantId, name: participantName, role: 'admin' }), invite });
   }
   if (method === 'POST' && url.pathname === '/api/invites/resolve') {
     rateLimit(req, 'invite-resolve', 25);
     const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
     if (!/^[A-F0-9]{18}$/.test(code)) throw httpError(404, 'Convite inválido ou expirado.');
-    const invite = db.prepare(`SELECT i.group_id AS groupId, g.name,
+    const invite = await db.prepare(`SELECT i.group_id AS groupId, g.name,
       (SELECT COUNT(*) FROM participants p WHERE p.group_id = g.id) AS participantCount
       FROM invites i JOIN groups g ON g.id = i.group_id
       WHERE i.code_hash = ? AND i.expires_at > ? AND i.revoked_at IS NULL AND g.archived_at IS NULL`).get(digest(code), now());
@@ -294,77 +285,77 @@ async function handleApi(req, res, url) {
     const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
     const participantName = clampText(body.name, 1, 60, 'Seu nome');
     if (!/^[A-F0-9]{18}$/.test(code)) throw httpError(404, 'Convite inválido ou expirado.');
-    const invite = db.prepare(`SELECT i.group_id AS groupId FROM invites i JOIN groups g ON g.id = i.group_id
+    const invite = await db.prepare(`SELECT i.group_id AS groupId FROM invites i JOIN groups g ON g.id = i.group_id
       WHERE i.code_hash = ? AND i.expires_at > ? AND i.revoked_at IS NULL AND g.archived_at IS NULL`).get(digest(code), now());
     if (!invite) throw httpError(404, 'Convite inválido ou expirado.');
-    const device = ensureSession(req, res);
-    const existingParticipant = db.prepare(`SELECT p.id, p.name FROM device_participants dp
+    const device = await ensureSession(req, res);
+    const existingParticipant = await db.prepare(`SELECT p.id, p.name FROM device_participants dp
       JOIN participants p ON p.id = dp.participant_id WHERE dp.device_token_hash = ? AND p.group_id = ?`)
       .get(device.hash, invite.groupId);
     if (existingParticipant) throw httpError(409, `Este dispositivo já participa do grupo como ${existingParticipant.name}.`);
     const participantId = randomUUID();
-    const group = transact(() => {
-      db.prepare('INSERT INTO participants (id, group_id, name, role, created_at) VALUES (?,?,?,\'member\',?)').run(participantId, invite.groupId, participantName, now());
-      db.prepare('INSERT INTO device_participants (device_token_hash, participant_id) VALUES (?,?)').run(device.hash, participantId);
-      return groupDetail(invite.groupId, { id: participantId, name: participantName, role: 'member' });
+    const group = await transact(async () => {
+      await db.prepare('INSERT INTO participants (id, group_id, name, role, created_at) VALUES (?,?,?,\'member\',?)').run(participantId, invite.groupId, participantName, now());
+      await db.prepare('INSERT INTO device_participants (device_token_hash, participant_id) VALUES (?,?)').run(device.hash, participantId);
+      return await groupDetail(invite.groupId, { id: participantId, name: participantName, role: 'member' });
     });
     return json(res, 201, { group });
   }
   if (parts[0] !== 'api' || parts[1] !== 'groups' || !parts[2]) throw httpError(404, 'Rota não encontrada.');
   const groupId = parts[2];
-  const member = requireMember(session, groupId);
+  const member = await requireMember(session, groupId);
 
-  if (method === 'GET' && parts.length === 3) return json(res, 200, { group: groupDetail(groupId, member) });
+  if (method === 'GET' && parts.length === 3) return json(res, 200, { group: await groupDetail(groupId, member) });
   if (method === 'POST' && parts.length === 4 && parts[3] === 'invites') {
     requireAdmin(member);
-    const invite = transact(() => {
-      const active = db.prepare('SELECT code_hash FROM invites WHERE group_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at').all(groupId, now());
-      if (active.length >= 5) db.prepare('UPDATE invites SET revoked_at = ? WHERE code_hash = ?').run(now(), active[0].code_hash);
-      return makeInvite(groupId, member.id);
+    const invite = await transact(async () => {
+      const active = await db.prepare('SELECT code_hash FROM invites WHERE group_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at').all(groupId, now());
+      if (active.length >= 5) await db.prepare('UPDATE invites SET revoked_at = ? WHERE code_hash = ?').run(now(), active[0].code_hash);
+      return await makeInvite(groupId, member.id);
     });
     return json(res, 201, { invite });
   }
   if (method === 'PATCH' && parts.length === 4 && parts[3] === 'profile') {
     const name = clampText(body.name, 1, 60, 'Seu nome');
-    db.prepare('UPDATE participants SET name = ? WHERE id = ? AND group_id = ?').run(name, member.id, groupId);
+    await db.prepare('UPDATE participants SET name = ? WHERE id = ? AND group_id = ?').run(name, member.id, groupId);
     return json(res, 200, { participant: { id: member.id, name } });
   }
   if (method === 'POST' && parts.length === 4 && parts[3] === 'expenses') {
-    const expense = parseExpense(body, groupId); const id = randomUUID(); const timestamp = now();
-    transact(() => {
-      db.prepare(`INSERT INTO expenses (id, group_id, payer_id, created_by, description, category, amount_cents, expense_date, created_at, updated_at)
+    const expense = await parseExpense(body, groupId); const id = randomUUID(); const timestamp = now();
+    await transact(async () => {
+      await db.prepare(`INSERT INTO expenses (id, group_id, payer_id, created_by, description, category, amount_cents, expense_date, created_at, updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, groupId, expense.payerId, member.id, expense.description, expense.category, expense.amountCents, expense.date, timestamp, timestamp);
-      const insertShare = db.prepare('INSERT INTO expense_shares (expense_id, participant_id, share_cents) VALUES (?,?,?)');
-      expense.shares.forEach((share) => insertShare.run(id, share.participantId, share.shareCents));
+      const insertShare = await db.prepare('INSERT INTO expense_shares (expense_id, participant_id, share_cents) VALUES (?,?,?)');
+      for (const share of expense.shares) await insertShare.run(id, share.participantId, share.shareCents);
     });
     return json(res, 201, { expense: { id, ...expense } });
   }
   if (parts[3] === 'expenses' && parts.length === 5 && method === 'PATCH') {
     const expenseId = parts[4];
-    const existing = db.prepare('SELECT id, created_by AS createdBy FROM expenses WHERE id = ? AND group_id = ?').get(expenseId, groupId);
+    const existing = await db.prepare('SELECT id, created_by AS createdBy FROM expenses WHERE id = ? AND group_id = ?').get(expenseId, groupId);
     if (!existing) throw httpError(404, 'Despesa não encontrada.');
     if (existing.createdBy !== member.id && member.role !== 'admin') throw httpError(403, 'Você só pode editar despesas que registrou.');
-    const expense = parseExpense(body, groupId); const timestamp = now();
-    transact(() => {
-      db.prepare(`UPDATE expenses SET payer_id = ?, description = ?, category = ?, amount_cents = ?, expense_date = ?, updated_at = ? WHERE id = ?`)
+    const expense = await parseExpense(body, groupId); const timestamp = now();
+    await transact(async () => {
+      await db.prepare(`UPDATE expenses SET payer_id = ?, description = ?, category = ?, amount_cents = ?, expense_date = ?, updated_at = ? WHERE id = ?`)
         .run(expense.payerId, expense.description, expense.category, expense.amountCents, expense.date, timestamp, expenseId);
-      db.prepare('DELETE FROM expense_shares WHERE expense_id = ?').run(expenseId);
-      const insertShare = db.prepare('INSERT INTO expense_shares (expense_id, participant_id, share_cents) VALUES (?,?,?)');
-      expense.shares.forEach((share) => insertShare.run(expenseId, share.participantId, share.shareCents));
+      await db.prepare('DELETE FROM expense_shares WHERE expense_id = ?').run(expenseId);
+      const insertShare = await db.prepare('INSERT INTO expense_shares (expense_id, participant_id, share_cents) VALUES (?,?,?)');
+      for (const share of expense.shares) await insertShare.run(expenseId, share.participantId, share.shareCents);
     });
     return json(res, 200, { expense: { id: expenseId, ...expense } });
   }
   if (parts[3] === 'expenses' && parts.length === 5 && method === 'DELETE') {
-    const expense = db.prepare('SELECT id, created_by AS createdBy FROM expenses WHERE id = ? AND group_id = ?').get(parts[4], groupId);
+    const expense = await db.prepare('SELECT id, created_by AS createdBy FROM expenses WHERE id = ? AND group_id = ?').get(parts[4], groupId);
     if (!expense) throw httpError(404, 'Despesa não encontrada.');
     if (expense.createdBy !== member.id && member.role !== 'admin') throw httpError(403, 'Você só pode excluir despesas que registrou.');
-    db.prepare('DELETE FROM expenses WHERE id = ?').run(expense.id);
+    await db.prepare('DELETE FROM expenses WHERE id = ?').run(expense.id);
     return json(res, 200, { deleted: true });
   }
   if (parts[3] === 'pix' && parts.length === 5 && method === 'GET') {
-    const recipient = db.prepare('SELECT id, name FROM participants WHERE id = ? AND group_id = ?').get(parts[4], groupId);
+    const recipient = await db.prepare('SELECT id, name FROM participants WHERE id = ? AND group_id = ?').get(parts[4], groupId);
     if (!recipient) throw httpError(404, 'Participante não encontrado.');
-    const pix = db.prepare(`SELECT holder_name AS holderName, bank_name AS bankName, key_type AS keyType, encrypted_key AS encryptedKey
+    const pix = await db.prepare(`SELECT holder_name AS holderName, bank_name AS bankName, key_type AS keyType, encrypted_key AS encryptedKey
       FROM pix_details WHERE participant_id = ?`).get(recipient.id);
     if (!pix) throw httpError(404, 'Este participante ainda não cadastrou uma chave Pix.');
     return json(res, 200, { pix: { ...pix, key: decrypt(pix.encryptedKey), encryptedKey: undefined, participantName: recipient.name } });
@@ -378,14 +369,13 @@ async function handleApi(req, res, url) {
     const keyError = pixKeyError(keyType, key);
     if (keyError) throw httpError(400, keyError);
     const timestamp = now();
-    db.prepare(`INSERT INTO pix_details (participant_id, holder_name, bank_name, key_type, encrypted_key, updated_at)
-      VALUES (?,?,?,?,?,?) ON CONFLICT(participant_id) DO UPDATE SET holder_name=excluded.holder_name,
-      bank_name=excluded.bank_name, key_type=excluded.key_type, encrypted_key=excluded.encrypted_key, updated_at=excluded.updated_at`)
+    await db.prepare(`REPLACE INTO pix_details (participant_id, holder_name, bank_name, key_type, encrypted_key, updated_at)
+      VALUES (?,?,?,?,?,?)`)
       .run(member.id, holderName, bankName, keyType, encrypt(key), timestamp);
     return json(res, 200, { saved: true });
   }
   if (method === 'DELETE' && parts.length === 4 && parts[3] === 'pix') {
-    db.prepare('DELETE FROM pix_details WHERE participant_id = ?').run(member.id);
+    await db.prepare('DELETE FROM pix_details WHERE participant_id = ?').run(member.id);
     return json(res, 200, { deleted: true });
   }
   throw httpError(404, 'Rota não encontrada.');
@@ -442,10 +432,10 @@ server.keepAliveTimeout = 5_000;
 const port = Number(process.env.PORT || 3000);
 server.listen(port, process.env.HOST || '0.0.0.0', () => {
   console.log(`Divida em http://localhost:${port}`);
-  console.log(`SQLite: ${DB_PATH}`);
+  console.log(db.kind === 'sqlite' ? `SQLite: ${db.path}` : 'MariaDB conectado.');
   if (process.env.NODE_ENV !== 'production') console.warn('Modo local: proteja o computador e a pasta data/ com backup.');
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
-  server.close(() => { db.close(); process.exit(0); });
+  server.close(async () => { await db.close(); process.exit(0); });
   setTimeout(() => process.exit(1), 5000).unref();
 });

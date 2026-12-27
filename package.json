@@ -2,7 +2,7 @@
   "name": "divida",
   "version": "1.0.0",
   "private": true,
-  "description": "Divisao de despesas em grupo, com Node.js, JavaScript, SQLite e PWA.",
+  "description": "Divisao de despesas em grupo, com Node.js, MariaDB ou SQLite e PWA.",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
@@ -11,5 +11,8 @@
     "start": "node --env-file-if-exists=.env --experimental-sqlite server.js",
     "dev": "node --env-file-if-exists=.env --watch --experimental-sqlite server.js",
     "db:info": "node --env-file-if-exists=.env --experimental-sqlite scripts/database-info.js"
+  },
+  "dependencies": {
+    "mysql2": "^3.27.0"
   }
 }

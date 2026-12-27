@@ -1,6 +1,6 @@
 # Divida
 
-Aplicativo web progressivo (PWA) para registrar despesas de um grupo, calcular saldos e compartilhar dados para acertos por Pix. A interface é em JavaScript e CSS; o servidor usa Node.js e o banco SQLite.
+Aplicativo web progressivo (PWA) para registrar despesas de um grupo, calcular saldos e compartilhar dados para acertos por Pix. A interface é em JavaScript e CSS; o servidor usa Node.js com SQLite localmente ou MariaDB na hospedagem.
 
 **A identidade do Divida usa azul e tons neutros. Verde é proibido em todos os estados da interface. Não há degradês nem movimentação automática de dinheiro.**
 
@@ -14,7 +14,7 @@ Aplicativo web progressivo (PWA) para registrar despesas de um grupo, calcular s
 npm start
 ```
 
-Abra [http://localhost:3000](http://localhost:3000). O banco `data/divida.sqlite` e uma chave local para cifrar os dados Pix são criados no primeiro início. Não é necessário `npm install`: o servidor, o HTTP e o SQLite usam módulos nativos do Node.
+Abra [http://localhost:3000](http://localhost:3000). O banco `data/divida.sqlite` e uma chave local para cifrar os dados Pix são criados no primeiro início. Para instalar a dependência de MariaDB usada na hospedagem, execute `npm ci` antes de iniciar.
 
 Se quiser personalizar a configuração, copie `.env.example` para `.env`. Os scripts carregam esse arquivo automaticamente. Em ambiente local, deixe `DIVIDA_ENCRYPTION_KEY` vazio para que uma chave privada seja criada e reutilizada dentro de `data/`.
 
@@ -37,6 +37,8 @@ Divida/
 ├── server.js                 Servidor HTTP, API, convites, sessões e permissões
 ├── src/
 │   ├── schema.sql            Esquema e índices SQLite
+│   ├── schema-mariadb.sql    Esquema para MariaDB
+│   ├── database.js           Adaptador de banco local ou hospedado
 │   └── icons.js              Mapeamento dos ícones Lucide usados na interface
 ├── public/
 │   ├── index.html            Documento PWA
@@ -56,13 +58,13 @@ Divida/
 ## Tecnologias
 
 - Node.js com módulos ES e JavaScript moderno.
-- HTTP do Node, sem Express ou bibliotecas de runtime.
-- `node:sqlite`, com transações SQLite e chave estrangeira.
+- HTTP do Node, sem Express. O cliente `mysql2` conecta ao MariaDB.
+- `node:sqlite` para desenvolvimento local e MariaDB para produção, ambos com transações e chaves estrangeiras.
 - HTML sem framework no navegador; CSS responsivo, sem build step.
 - PWA com manifest, ícones instaláveis e service worker.
 - DM Sans empacotada e ícones Lucide. Licenças incluídas no projeto.
 - Sessão anônima em cookie `HttpOnly`, `SameSite=Lax`, com token aleatório armazenado apenas em forma de hash.
-- Chave Pix cifrada com AES-256-GCM antes de entrar no SQLite. Convites também são armazenados como hash.
+- Chave Pix cifrada com AES-256-GCM antes de entrar no banco. Convites também são armazenados como hash.
 - Valores em centavos inteiros; o algoritmo mantém as somas exatas, inclusive quando a divisão deixa centavos restantes.
 
 ## API
@@ -96,6 +98,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
 Defina `DIVIDA_ENCRYPTION_KEY` com a saída de 64 caracteres hexadecimais e `NODE_ENV=production`. Guarde a chave fora do banco. **Sem a chave original, os campos Pix cifrados não podem ser lidos**; não regenere a chave ao restaurar o banco.
+
+Na hospedagem com MariaDB, configure `DIVIDA_DB_HOST`, `DIVIDA_DB_NAME`, `DIVIDA_DB_USER` e `DIVIDA_DB_PASSWORD` como variáveis de ambiente. `DIVIDA_DB_PORT` é opcional e usa 3306. O servidor cria as tabelas do esquema `src/schema-mariadb.sql` no primeiro início. Não publique essas credenciais em arquivos acessíveis pela web.
 
 O processo escuta em `0.0.0.0:3000` por padrão; configure `PORT`, `HOST` ou `DIVIDA_DB_PATH` se necessário. Ao usar proxy reverso, termine TLS no proxy e configure `TRUST_PROXY=1` somente se o proxy confiável controlar `X-Forwarded-Proto`. Não exponha o servidor diretamente à Internet por HTTP.
 
