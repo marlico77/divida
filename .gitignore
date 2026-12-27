@@ -1,0 +1,28 @@
+# Dados locais e chaves privadas
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Configuração local (mantenha apenas o modelo público)
+.env
+.env.*
+!.env.example
+
+# Dependências e artefatos gerados
+node_modules/
+coverage/
+dist/
+build/
+*.log
+.DS_Store
+Thumbs.db

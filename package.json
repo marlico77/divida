@@ -1,0 +1,15 @@
+{
+  "name": "reparte",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Divisao de despesas em grupo, com Node.js, JavaScript, SQLite e PWA.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env --experimental-sqlite server.js",
+    "dev": "node --env-file-if-exists=.env --watch --experimental-sqlite server.js",
+    "db:info": "node --env-file-if-exists=.env --experimental-sqlite scripts/database-info.js"
+  }
+}
