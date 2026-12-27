@@ -123,11 +123,11 @@ function field(label, name, value = '', options = {}) {
 function mast() {
   const current = state.group;
   if (state.screen === 'expense' || state.screen === 'pix') {
-    return `<header class="mast"><button class="icon-button" data-action="back" aria-label="Voltar">${icon('ArrowLeft')}</button><span class="mast-context muted small">${esc(current?.name || 'Reparte')}</span></header>`;
+    return `<header class="mast"><button class="icon-button" data-action="back" aria-label="Voltar">${icon('ArrowLeft')}</button><span class="mast-context muted small">${esc(current?.name || 'Divida')}</span></header>`;
   }
   const name = current?.currentParticipantName || '';
   const groupSwitcher = current ? `<label class="desktop-only small muted" for="group-switch">Grupo</label><select class="group-switch" id="group-switch" aria-label="Trocar de grupo"><option value="${attr(current.id)}">${esc(current.name)}</option>${state.groups.filter((g) => g.id !== current.id).map((g) => `<option value="${attr(g.id)}">${esc(g.name)}</option>`).join('')}</select>` : '';
-  return `<header class="mast"><a class="brand" href="/" data-action="home" aria-label="Reparte, início"><span class="logo">${icon('ArrowLeftRight', 24)}</span>reparte</a><div class="mast-right">${groupSwitcher}${name ? `<button type="button" class="mast-action" data-action="profile" aria-label="Alterar seu nome: ${attr(name)}">${avatar({ id: current?.currentParticipantId || 'self', name })}</button>` : ''}</div></header>`;
+  return `<header class="mast"><a class="brand" href="/" data-action="home" aria-label="Divida, início"><span class="logo">${icon('ArrowLeftRight', 24)}</span>divida</a><div class="mast-right">${groupSwitcher}${name ? `<button type="button" class="mast-action" data-action="profile" aria-label="Alterar seu nome: ${attr(name)}">${avatar({ id: current?.currentParticipantId || 'self', name })}</button>` : ''}</div></header>`;
 }
 function nav() {
   const items = [
@@ -140,7 +140,7 @@ function sideNav() {
   return `<aside class="sidebar">${logoMarkup()}${state.group ? `<div class="side-context"><span class="small muted">Grupo ativo</span><strong>${esc(state.group.name)}</strong><span class="small muted">${state.group.participants.length} participantes</span></div>` : ''}${entries.map(([screen, glyph, label]) => `<button type="button" class="side-button${state.screen === screen ? ' active' : ''}" data-screen="${screen}"${state.screen === screen ? ' aria-current="page"' : ''}>${icon(glyph)}${label}</button>`).join('')}${state.group ? `<div class="side-bottom"><button class="side-button" data-action="profile">${icon('Users')}${esc(state.group.currentParticipantName)}</button></div>` : ''}</aside>`;
 }
 function logoMarkup() {
-  return `<a class="brand" href="/" data-action="home" aria-label="Reparte, início"><span class="logo">${icon('ArrowLeftRight', 24)}</span>reparte</a>`;
+  return `<a class="brand" href="/" data-action="home" aria-label="Divida, início"><span class="logo">${icon('ArrowLeftRight', 24)}</span>divida</a>`;
 }
 function titleBlock(title, sub) {
   return `<div class="page-head"><div><h1>${esc(title)}</h1><p class="muted small">${esc(sub)}</p></div></div>`;
@@ -212,7 +212,7 @@ function pixScreen() {
   if (state.pixLoading) return renderPixLoading();
   const sum = transfer ? `<section class="card pix-summary">${avatar(recipient, true)}<p class="muted">${esc(payer?.name || '')}${payer ? ` paga para ${esc(recipient.name)}` : ''}</p><div class="pix-value">${money(transfer.amountCents)}</div><span class="pill">Valor a transferir</span></section>` : '';
   const data = pix ? `<div class="card"><div class="data-row"><span class="muted">Titular</span><strong>${esc(pix.holderName)}</strong></div><div class="data-row"><span class="muted">Banco</span><strong>${esc(pix.bankName)}</strong></div><div class="data-row"><span class="muted">Tipo de chave</span><strong>${esc(pix.keyType)}</strong></div><div class="pix-key-box"><span class="muted small">Chave Pix</span><strong>${esc(pix.key)}</strong></div><button class="btn btn-primary btn-full" data-action="copy-pix">${icon('Copy', 19)}Copiar chave Pix</button></div>` : `<div class="card empty-state"><span class="empty-icon">${icon('CreditCard', 24)}</span><h3>Chave Pix não cadastrada</h3><p>Peça ao participante para enviar os dados ou cadastrar a chave.</p><button class="btn btn-outline" data-action="request-pix">${icon('Share2', 18)}Solicitar dados</button></div>`;
-  return `<div class="page-head"><div><h1>Dados para Pix</h1><p class="muted small">Confira antes de transferir.</p></div></div>${sum}${section('Dados do recebedor')}${data}<p class="subtle-note">${icon('Info', 16)} Faça o pagamento no app do seu banco. Confira o nome do recebedor e o valor antes de confirmar.</p>${pix ? `<button class="btn btn-outline btn-full" style="margin-top:16px" data-action="share-pix">${icon('Share2', 18)}Compartilhar dados</button>` : ''}<p class="muted small" style="margin-top:18px">O Reparte organiza valores; não movimenta dinheiro.</p>`;
+  return `<div class="page-head"><div><h1>Dados para Pix</h1><p class="muted small">Confira antes de transferir.</p></div></div>${sum}${section('Dados do recebedor')}${data}<p class="subtle-note">${icon('Info', 16)} Faça o pagamento no app do seu banco. Confira o nome do recebedor e o valor antes de confirmar.</p>${pix ? `<button class="btn btn-outline btn-full" style="margin-top:16px" data-action="share-pix">${icon('Share2', 18)}Compartilhar dados</button>` : ''}<p class="muted small" style="margin-top:18px">O Divida organiza valores; não movimenta dinheiro.</p>`;
 }
 function joinMarkup() {
   return homeMarkup();
@@ -337,7 +337,7 @@ function updatePixKeyFeedback(form) {
 function openPixForm() {
   const me = person(state.group.currentParticipantId);
   state.pixLoading = false;
-  openModal(me.hasPix ? 'Editar seu Pix' : 'Cadastrar seu Pix', `<form data-form="pix">${field('Titular da chave', 'holderName', me.name, { maxlength: 100 })}${bankField()}${field('Tipo de chave', 'keyType', 'E-mail', { options: ['CPF', 'CNPJ', 'Celular', 'E-mail', 'Aleatória'].map((type) => ({ value: type, label: type })) })}${field('Chave Pix', 'key', '', { placeholder: 'Informe sua chave', maxlength: 180 })}<p id="pix-key-feedback" class="field-error" role="alert" hidden></p><p class="info-note">${icon('Info', 16)}<span>Seus dados ficam visíveis aos participantes deste grupo. O Reparte não pede senha ou token do banco.</span></p><div class="modal-actions"><button class="btn btn-primary btn-full" type="submit"${me.hasPix ? ' disabled' : ''}>${icon('Check', 18)}${me.hasPix ? 'Carregando dados…' : 'Salvar dados Pix'}</button>${me.hasPix ? `<button class="btn btn-danger btn-full" type="button" data-action="delete-pix">Remover chave Pix</button>` : ''}</div></form>`, 'O Pix é opcional.');
+  openModal(me.hasPix ? 'Editar seu Pix' : 'Cadastrar seu Pix', `<form data-form="pix">${field('Titular da chave', 'holderName', me.name, { maxlength: 100 })}${bankField()}${field('Tipo de chave', 'keyType', 'E-mail', { options: ['CPF', 'CNPJ', 'Celular', 'E-mail', 'Aleatória'].map((type) => ({ value: type, label: type })) })}${field('Chave Pix', 'key', '', { placeholder: 'Informe sua chave', maxlength: 180 })}<p id="pix-key-feedback" class="field-error" role="alert" hidden></p><p class="info-note">${icon('Info', 16)}<span>Seus dados ficam visíveis aos participantes deste grupo. O Divida não pede senha ou token do banco.</span></p><div class="modal-actions"><button class="btn btn-primary btn-full" type="submit"${me.hasPix ? ' disabled' : ''}>${icon('Check', 18)}${me.hasPix ? 'Carregando dados…' : 'Salvar dados Pix'}</button>${me.hasPix ? `<button class="btn btn-danger btn-full" type="button" data-action="delete-pix">Remover chave Pix</button>` : ''}</div></form>`, 'O Pix é opcional.');
   dialog.querySelector('[name="key"]').setAttribute('aria-describedby', 'pix-key-feedback');
   updatePixKeyField(dialog.querySelector('[data-form="pix"]'));
   if (me.hasPix) api(`/api/groups/${encodeURIComponent(state.group.id)}/pix/${encodeURIComponent(me.id)}`).then(({ pix }) => {
@@ -374,7 +374,7 @@ async function copyText(value, success = 'Copiado!') {
     openModal('Copie o texto', `<p class="dialog-copy" style="user-select:all;word-break:break-word">${esc(value)}</p>`, 'Selecione e copie o conteúdo.');
   }
 }
-async function shareText(text, title = 'Reparte') {
+async function shareText(text, title = 'Divida') {
   if (navigator.share) {
     try { await navigator.share({ title, text }); return; }
     catch (error) { if (error.name === 'AbortError') return; }
@@ -388,7 +388,7 @@ async function shareInvite() {
     state.group.inviteCode = code;
     const link = new URL('/', location.origin);
     link.searchParams.set('convite', code);
-    const text = `Entre no grupo “${state.group.name}” pelo Reparte: ${link.href}`;
+    const text = `Entre no grupo “${state.group.name}” pelo Divida: ${link.href}`;
     await shareText(text, `Convite para ${state.group.name}`);
   } catch (error) { showError(error); }
 }
@@ -566,7 +566,7 @@ document.addEventListener('submit', async (event) => {
 });
 
 async function start() {
-  app.innerHTML = `<div class="boot" role="status">Abrindo o Reparte…</div>`;
+  app.innerHTML = `<div class="boot" role="status">Abrindo o Divida…</div>`;
   try { await renderHome(); }
   catch (error) { renderError(error.message); }
 }

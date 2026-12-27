@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Reparte — divisão de despesas",
-  "short_name": "Reparte",
+  "name": "Divida — divisão de despesas",
+  "short_name": "Divida",
   "description": "Organize despesas compartilhadas em grupo.",
   "lang": "pt-BR",
   "start_url": "/",

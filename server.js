@@ -429,7 +429,7 @@ server.headersTimeout = 10_000;
 server.keepAliveTimeout = 5_000;
 const port = Number(process.env.PORT || 3000);
 server.listen(port, process.env.HOST || '0.0.0.0', () => {
-  console.log(`Reparte em http://localhost:${port}`);
+  console.log(`Divida em http://localhost:${port}`);
   console.log(`SQLite: ${DB_PATH}`);
   if (process.env.NODE_ENV !== 'production') console.warn('Modo local: proteja o computador e a pasta data/ com backup.');
 });

@@ -1,8 +1,8 @@
-# Reparte
+# Divida
 
 Aplicativo web progressivo (PWA) para registrar despesas de um grupo, calcular saldos e compartilhar dados para acertos por Pix. A interface é em JavaScript e CSS; o servidor usa Node.js e o banco SQLite.
 
-**A identidade do Reparte usa azul e tons neutros. Verde é proibido em todos os estados da interface. Não há degradês nem movimentação automática de dinheiro.**
+**A identidade do Divida usa azul e tons neutros. Verde é proibido em todos os estados da interface. Não há degradês nem movimentação automática de dinheiro.**
 
 ## Começar no computador
 
@@ -16,7 +16,7 @@ npm start
 
 Abra [http://localhost:3000](http://localhost:3000). O banco `data/reparte.sqlite` e uma chave local para cifrar os dados Pix são criados no primeiro início. Não é necessário `npm install`: o servidor, o HTTP e o SQLite usam módulos nativos do Node.
 
-Se quiser personalizar a configuração, copie `.env.example` para `.env`. Os scripts carregam esse arquivo automaticamente. Em ambiente local, deixe `REPARTE_ENCRYPTION_KEY` vazio para que uma chave privada seja criada e reutilizada dentro de `data/`.
+Se quiser personalizar a configuração, copie `.env.example` para `.env`. Os scripts carregam esse arquivo automaticamente. Em ambiente local, deixe `REPARTE_ENCRYPTION_KEY` vazio para que uma chave privada seja criada e reutilizada dentro de `data/`. Os nomes técnicos `REPARTE_*` e `reparte.sqlite` foram mantidos para preservar instalações existentes.
 
 Durante o desenvolvimento, `npm run dev` reinicia o servidor quando os arquivos Node mudam.
 
@@ -28,7 +28,7 @@ Durante o desenvolvimento, `npm run dev` reinicia o servidor quando os arquivos 
 - Em **Acertos**, confira as transferências sugeridas. Cada recebedor pode cadastrar os próprios dados Pix em **Pessoas**.
 - O botão compartilhar usa o compartilhamento do navegador quando disponível; fora disso, copia o texto.
 
-Os dados e grupos são compartilhados quando todos usam a mesma instalação acessível do Reparte. Cada pessoa que entra cria uma identidade de participante vinculada ao cookie seguro do navegador. Um mesmo navegador só pode ter uma identidade por grupo. O navegador pode participar de grupos diferentes.
+Os dados e grupos são compartilhados quando todos usam a mesma instalação acessível do Divida. Cada pessoa que entra cria uma identidade de participante vinculada ao cookie seguro do navegador. Um mesmo navegador só pode ter uma identidade por grupo. O navegador pode participar de grupos diferentes.
 
 ## Como o projeto está organizado
 
@@ -121,4 +121,4 @@ Transferência ou cobrança Pix automática, confirmação de pagamento pelo ban
 
 ## Créditos de interface
 
-As referências visuais foram incluídas junto ao protótipo. A marca “Reparte” é provisória. A fonte DM Sans tem licença OFL; Lucide usa a licença MIT. Leia os arquivos de licença desta pasta antes de redistribuir.
+As referências visuais foram incluídas junto ao protótipo. O aplicativo usa o nome Divida. A fonte DM Sans tem licença OFL; Lucide usa a licença MIT. Leia os arquivos de licença desta pasta antes de redistribuir.

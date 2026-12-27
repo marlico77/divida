@@ -1,11 +1,11 @@
-# Reparte — Especificação de produto, UX/UI e desenvolvimento
+# Divida — Especificação de produto, UX/UI e desenvolvimento
 **Versão:** 1.0 · **Plataforma:** Web responsiva + PWA · **Idioma:** português do Brasil
 
-> Desenvolva um aplicativo mobile-first para dividir despesas entre pessoas sem cadastro de conta, e-mail obrigatório ou senha. Use as imagens deste pacote como referência visual. O nome Reparte é provisório. A marca deve ser azul, neutra, plana e profissional. **É proibido usar verde em qualquer ponto do produto**, inclusive ícones, indicadores de sucesso, saldo, badges, avatares, mensagens, carregamento e ilustrações. Sem degradês, neon, glassmorphism ou elementos decorativos desnecessários.
+> Desenvolva um aplicativo mobile-first para dividir despesas entre pessoas sem cadastro de conta, e-mail obrigatório ou senha. Use as imagens deste pacote como referência visual. O nome atual do aplicativo é Divida. A marca deve ser azul, neutra, plana e profissional. **É proibido usar verde em qualquer ponto do produto**, inclusive ícones, indicadores de sucesso, saldo, badges, avatares, mensagens, carregamento e ilustrações. Sem degradês, neon, glassmorphism ou elementos decorativos desnecessários.
 
 ## 1. Conceito e objetivo
 
-Reparte simplifica despesas compartilhadas em viagens, refeições, encontros e compras em grupo. Cada pessoa entra por convite ou código, informa seu nome e registra o que pagou. Para cada despesa, escolhe quem participou do rateio. O sistema calcula automaticamente o saldo de cada participante e propõe transferências para liquidar os valores com menos repasses. Cada recebedor pode registrar sua chave Pix, tipo de chave e banco; os demais consultam, copiam ou compartilham os dados e realizam a transferência no próprio banco.
+Divida simplifica despesas compartilhadas em viagens, refeições, encontros e compras em grupo. Cada pessoa entra por convite ou código, informa seu nome e registra o que pagou. Para cada despesa, escolhe quem participou do rateio. O sistema calcula automaticamente o saldo de cada participante e propõe transferências para liquidar os valores com menos repasses. Cada recebedor pode registrar sua chave Pix, tipo de chave e banco; os demais consultam, copiam ou compartilham os dados e realizam a transferência no próprio banco.
 
 O produto não é uma carteira digital nem um banco. No MVP, não movimenta dinheiro, não faz Pix automaticamente, não conecta contas bancárias e não confirma uma transferência pela rede Pix. A funcionalidade de compartilhamento deve indicar que os dados são informados pelo participante, não verificados pelo sistema.
 
@@ -39,7 +39,7 @@ O produto não é uma carteira digital nem um banco. No MVP, não movimenta dinh
 
 ### Nome e símbolo
 
-Marca provisória: **reparte.** A versão de texto usa letras minúsculas, peso 700. Símbolo: duas setas horizontais em sentidos opostos, brancas sobre quadrado azul com cantos arredondados. Representa troca e acerto de valores. Gerar favicon e ícones PWA a partir de `Reparte_Icone.png` (192 px, 512 px e variante maskable com área de segurança; não cortar as setas). A escolha do nome não implica disponibilidade de marca ou domínio.
+Marca atual: **divida**. A versão de texto usa letras minúsculas, peso 700. Símbolo: duas setas horizontais em sentidos opostos, brancas sobre quadrado azul com cantos arredondados. Representa troca e acerto de valores. Os arquivos de referência visual ainda usam o nome anterior no filename.
 
 ### Tipografia
 

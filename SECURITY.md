@@ -1,4 +1,4 @@
-# Segurança do Reparte
+# Segurança do Divida
 
 - Não adicione `data/`, `.encryption-key`, arquivos `.env`, chaves Pix ou tokens reais ao controle de versão.
 - Não publique a pasta `data/` por nginx, CDN, Sites, hospedagem de arquivo estático ou outro servidor.

@@ -1,5 +1,5 @@
 {
-  "name": "reparte",
+  "name": "divida",
   "version": "1.0.0",
   "private": true,
   "description": "Divisao de despesas em grupo, com Node.js, JavaScript, SQLite e PWA.",
