@@ -7,16 +7,16 @@ Aplicativo web progressivo (PWA) para registrar despesas de um grupo, calcular s
 ## Começar no computador
 
 1. Instale **Node.js 22.13 ou mais recente**.
-2. Abra o terminal na pasta `Reparte`.
+2. Abra o terminal na pasta `Divida`.
 3. Inicie o aplicativo:
 
 ```bash
 npm start
 ```
 
-Abra [http://localhost:3000](http://localhost:3000). O banco `data/reparte.sqlite` e uma chave local para cifrar os dados Pix são criados no primeiro início. Não é necessário `npm install`: o servidor, o HTTP e o SQLite usam módulos nativos do Node.
+Abra [http://localhost:3000](http://localhost:3000). O banco `data/divida.sqlite` e uma chave local para cifrar os dados Pix são criados no primeiro início. Não é necessário `npm install`: o servidor, o HTTP e o SQLite usam módulos nativos do Node.
 
-Se quiser personalizar a configuração, copie `.env.example` para `.env`. Os scripts carregam esse arquivo automaticamente. Em ambiente local, deixe `REPARTE_ENCRYPTION_KEY` vazio para que uma chave privada seja criada e reutilizada dentro de `data/`. Os nomes técnicos `REPARTE_*` e `reparte.sqlite` foram mantidos para preservar instalações existentes.
+Se quiser personalizar a configuração, copie `.env.example` para `.env`. Os scripts carregam esse arquivo automaticamente. Em ambiente local, deixe `DIVIDA_ENCRYPTION_KEY` vazio para que uma chave privada seja criada e reutilizada dentro de `data/`.
 
 Durante o desenvolvimento, `npm run dev` reinicia o servidor quando os arquivos Node mudam.
 
@@ -33,7 +33,7 @@ Os dados e grupos são compartilhados quando todos usam a mesma instalação ace
 ## Como o projeto está organizado
 
 ```text
-Reparte/
+Divida/
 ├── server.js                 Servidor HTTP, API, convites, sessões e permissões
 ├── src/
 │   ├── schema.sql            Esquema e índices SQLite
@@ -95,9 +95,9 @@ Em produção, use HTTPS e uma chave persistente fornecida pelo gerenciador de s
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Defina `REPARTE_ENCRYPTION_KEY` com a saída de 64 caracteres hexadecimais e `NODE_ENV=production`. Guarde a chave fora do banco. **Sem a chave original, os campos Pix cifrados não podem ser lidos**; não regenere a chave ao restaurar o banco.
+Defina `DIVIDA_ENCRYPTION_KEY` com a saída de 64 caracteres hexadecimais e `NODE_ENV=production`. Guarde a chave fora do banco. **Sem a chave original, os campos Pix cifrados não podem ser lidos**; não regenere a chave ao restaurar o banco.
 
-O processo escuta em `0.0.0.0:3000` por padrão; configure `PORT`, `HOST` ou `REPARTE_DB_PATH` se necessário. Ao usar proxy reverso, termine TLS no proxy e configure `TRUST_PROXY=1` somente se o proxy confiável controlar `X-Forwarded-Proto`. Não exponha o servidor diretamente à Internet por HTTP.
+O processo escuta em `0.0.0.0:3000` por padrão; configure `PORT`, `HOST` ou `DIVIDA_DB_PATH` se necessário. Ao usar proxy reverso, termine TLS no proxy e configure `TRUST_PROXY=1` somente se o proxy confiável controlar `X-Forwarded-Proto`. Não exponha o servidor diretamente à Internet por HTTP.
 
 Para instalar no celular, abra a URL HTTPS no navegador, pelo menu de compartilhamento/escolha de aplicativos e selecione adicionar à tela inicial. Em localhost, Chrome e Edge podem permitir a instalação para desenvolvimento. O service worker guarda somente os arquivos públicos do app e não os dados das pessoas; alterações precisam de conexão.
 

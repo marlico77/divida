@@ -10,16 +10,16 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const DATA = path.join(ROOT, 'data');
 fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
-const DB_PATH = process.env.REPARTE_DB_PATH || path.join(DATA, 'reparte.sqlite');
+const DB_PATH = process.env.DIVIDA_DB_PATH || path.join(DATA, 'divida.sqlite');
 fs.mkdirSync(path.dirname(path.resolve(DB_PATH)), { recursive: true, mode: 0o700 });
 
 function encryptionKey() {
-  const supplied = process.env.REPARTE_ENCRYPTION_KEY;
+  const supplied = process.env.DIVIDA_ENCRYPTION_KEY;
   if (supplied) {
-    if (!/^[0-9a-f]{64}$/i.test(supplied)) throw new Error('REPARTE_ENCRYPTION_KEY precisa ter exatamente 64 caracteres hexadecimais.');
+    if (!/^[0-9a-f]{64}$/i.test(supplied)) throw new Error('DIVIDA_ENCRYPTION_KEY precisa ter exatamente 64 caracteres hexadecimais.');
     return Buffer.from(supplied, 'hex');
   }
-  if (process.env.NODE_ENV === 'production') throw new Error('Defina REPARTE_ENCRYPTION_KEY antes de iniciar em producao.');
+  if (process.env.NODE_ENV === 'production') throw new Error('Defina DIVIDA_ENCRYPTION_KEY antes de iniciar em producao.');
   const keyPath = path.join(DATA, '.encryption-key');
   try { return Buffer.from(fs.readFileSync(keyPath, 'utf8').trim(), 'hex'); }
   catch (error) {
@@ -95,26 +95,38 @@ function cookies(req) {
   }
   return result;
 }
-function readSession(req) {
-  const token = cookies(req).reparte_sid;
-  if (!token || token.length > 128) return null;
-  const hash = digest(token);
-  const row = db.prepare('SELECT token_hash FROM device_sessions WHERE token_hash = ? AND expires_at > ?').get(hash, now());
-  return row ? { hash } : null;
+function setSessionCookie(req, res, token, previousName = '') {
+  const secure = requestIsHttps(req) ? '; Secure' : '';
+  const headers = [`divida_sid=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure}`];
+  if (previousName && previousName !== 'divida_sid' && /^[A-Za-z0-9_-]+$/.test(previousName))
+    headers.push(`${previousName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+  res.setHeader('Set-Cookie', headers);
+}
+function readSession(req, res) {
+  const jar = cookies(req);
+  const candidates = [['divida_sid', jar.divida_sid], ...Object.entries(jar).filter(([name]) => name !== 'divida_sid')];
+  for (const [name, token] of candidates) {
+    if (!token || token.length > 128) continue;
+    const hash = digest(token);
+    const row = db.prepare('SELECT token_hash FROM device_sessions WHERE token_hash = ? AND expires_at > ?').get(hash, now());
+    if (!row) continue;
+    if (name !== 'divida_sid' && res) setSessionCookie(req, res, token, name);
+    return { hash };
+  }
+  return null;
 }
 function ensureSession(req, res) {
-  const old = readSession(req);
+  const old = readSession(req, res);
   if (old) return old;
   const token = newToken();
   const hash = digest(token);
   const timestamp = now();
   db.prepare('INSERT INTO device_sessions (token_hash, created_at, expires_at) VALUES (?,?,?)').run(hash, timestamp, new Date(Date.now() + 1000 * 60 * 60 * 24 * 30).toISOString());
-  const secure = requestIsHttps(req) ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `reparte_sid=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure}`);
+  setSessionCookie(req, res, token);
   return { hash };
 }
-function requireDevice(req) {
-  const session = readSession(req);
+function requireDevice(req, res) {
+  const session = readSession(req, res);
   if (!session) throw httpError(401, 'Sua sessão não está disponível. Entre no grupo novamente pelo convite.');
   return session;
 }
@@ -241,7 +253,7 @@ async function handleApi(req, res, url) {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) rateLimit(req, 'writes', 120);
   const parts = url.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
   const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readJson(req) : {};
-  const session = method === 'POST' && ['/api/groups', '/api/invites/join', '/api/invites/resolve'].includes(url.pathname) ? null : requireDevice(req);
+  const session = method === 'POST' && ['/api/groups', '/api/invites/join', '/api/invites/resolve'].includes(url.pathname) ? null : requireDevice(req, res);
 
   if (method === 'GET' && url.pathname === '/api/session') {
     const groups = db.prepare(`SELECT g.id, g.name, g.created_at AS createdAt, p.id AS participantId, p.name AS participantName, p.role,

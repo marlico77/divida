@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const databasePath = process.env.REPARTE_DB_PATH || path.join(root, 'data', 'reparte.sqlite');
+const databasePath = process.env.DIVIDA_DB_PATH || path.join(root, 'data', 'divida.sqlite');
 if (!fs.existsSync(databasePath)) {
   console.log('Banco ainda não criado. Inicie o aplicativo com npm start.');
   process.exit(0);

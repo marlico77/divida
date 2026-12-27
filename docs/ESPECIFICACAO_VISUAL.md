@@ -11,14 +11,12 @@ O produto não é uma carteira digital nem um banco. No MVP, não movimenta dinh
 
 ## 2. Arquivos de referência
 
-- `Reparte_Mobile_01.png`: início, visão geral e nova despesa.
-- `Reparte_Mobile_02.png`: pessoas, acertos e dados Pix.
-- `Reparte_Mobile_03.png`: entrada por convite, criação e cadastro Pix.
-- `Reparte_Desktop.png`: comportamento de layout para desktop.
-- `Reparte_Identidade_Visual.png`: tipografia, paleta, iconografia e componentes.
-- `Reparte_Icone.png`: ícone quadrado, 512 × 512 px.
+- `Divida_Mobile_01.png`: início, visão geral e nova despesa.
+- `Divida_Mobile_02.png`: pessoas, acertos e dados Pix.
+- `Divida_Mobile_03.png`: entrada por convite, criação e cadastro Pix.
+- `Divida_Desktop.png`: comportamento de layout para desktop.
+- `Divida_Identidade_Visual.png`: tipografia, paleta, iconografia e componentes.
 - `telas/`: 10 imagens individuais de referência (780 × 1688 px, base 390 × 844).
-- `Reparte_Prototipo.html`: demonstração navegável local, autocontida, com exemplos, edição de dados, cálculo de divisão e compartilhamento quando suportado pelo navegador. Não é o sistema final. As pranchas são mockups visuais, não screenshots do HTML. A criação local substitui o grupo de exemplo e os dados não sincronizam entre dispositivos; na versão real, todos os grupos e participantes mantêm seus próprios dados.
 
 ## 3. Princípios de UX/UI
 
@@ -39,7 +37,7 @@ O produto não é uma carteira digital nem um banco. No MVP, não movimenta dinh
 
 ### Nome e símbolo
 
-Marca atual: **divida**. A versão de texto usa letras minúsculas, peso 700. Símbolo: duas setas horizontais em sentidos opostos, brancas sobre quadrado azul com cantos arredondados. Representa troca e acerto de valores. Os arquivos de referência visual ainda usam o nome anterior no filename.
+Marca atual: **divida**. A versão de texto usa letras minúsculas, peso 700. Símbolo: duas setas horizontais em sentidos opostos, brancas sobre quadrado azul com cantos arredondados. Representa troca e acerto de valores. Os arquivos de referência visual usam o nome atual.
 
 ### Tipografia
 

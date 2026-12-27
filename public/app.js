@@ -65,6 +65,18 @@ function avatar(person, large = false, index = 0) {
 }
 function person(id) { return state.group?.participants.find((item) => item.id === id); }
 function participantName(id) { return person(id)?.name || 'Participante'; }
+function activeGroupId() {
+  const current = sessionStorage.getItem('divida-active-group');
+  if (current) return current;
+  for (let index = 0; index < sessionStorage.length; index++) {
+    const key = sessionStorage.key(index);
+    if (key === 'divida-active-group' || !key?.endsWith('-active-group')) continue;
+    const value = sessionStorage.getItem(key);
+    sessionStorage.removeItem(key);
+    if (value) { sessionStorage.setItem('divida-active-group', value); return value; }
+  }
+  return null;
+}
 
 async function api(url, options = {}) {
   const init = { method: options.method || 'GET', credentials: 'same-origin', headers: { Accept: 'application/json', ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }) } };
@@ -152,7 +164,7 @@ function infoNote(text) { return `<div class="info-note">${icon('Info', 16)}<spa
 
 function homeMarkup() {
   const groups = state.groups;
-  const activeId = sessionStorage.getItem('reparte-active-group');
+  const activeId = activeGroupId();
   const userName = state.group?.currentParticipantName || groups.find((group) => group.id === activeId)?.participantName || groups[0]?.participantName || '';
   const cards = groups.map((group) => `<button class="card home-card" data-open-group="${attr(group.id)}"><div class="row"><span class="group-icon">${icon('Wallet', 25)}</span><div class="grow"><h3>${esc(group.name)}</h3><p class="muted small" style="margin-top:4px">${group.participantCount} pessoas</p></div>${icon('ChevronRight', 20)}</div><div class="home-card-foot"><span class="muted small">Total do grupo</span><span class="home-card-amount">${money(group.totalCents)}</span></div></button>`).join('');
   const invite = state.invite ? `<section class="card link-card" style="margin-top:14px"><div class="row"><span class="group-icon">${icon('Link', 22)}</span><div class="grow"><h3>Convite para ${esc(state.invite.name)}</h3><p class="muted small" style="margin-top:3px">${state.invite.participantCount} participantes${state.inviteError ? ' · convite verificado' : ''}</p></div></div><form data-form="join" style="margin-top:14px"><input type="hidden" name="code" value="${attr(state.inviteCode)}">${field('Seu nome', 'name', '', { placeholder: 'Como você se chama?', maxlength: 60 })}<button class="btn btn-primary btn-full" type="submit">Entrar no grupo ${icon('ChevronRight', 18)}</button></form></section>` : state.inviteError ? `<div class="error-box" style="margin-top:14px">${esc(state.inviteError)}</div>` : '';
@@ -235,7 +247,7 @@ async function openGroup(id, screen = 'group') {
   state.screen = screen;
   state.transfer = null;
   state.pix = null;
-  sessionStorage.setItem('reparte-active-group', id);
+  sessionStorage.setItem('divida-active-group', id);
   render();
 }
 async function setScreen(screen) {
@@ -256,7 +268,7 @@ async function renderHome() {
     try { state.invite = (await api('/api/invites/resolve', { method: 'POST', body: { code: pending } })).invite; state.inviteError = ''; }
     catch (error) { state.invite = null; state.inviteError = error.message; }
   } else { state.invite = null; state.inviteError = ''; }
-  const activeId = sessionStorage.getItem('reparte-active-group');
+  const activeId = activeGroupId();
   if (!pending && activeId && state.groups.some((item) => item.id === activeId)) {
     await openGroup(activeId);
     return;
@@ -426,7 +438,7 @@ document.addEventListener('click', async (event) => {
   if (action === 'close-modal') { closeModal(); return; }
   if (action === 'create-group') { openCreateGroup(); return; }
   if (action === 'join-by-code') { openJoinByCode(); return; }
-  if (action === 'home') { event.preventDefault(); state.screen = 'home'; state.group = null; sessionStorage.removeItem('reparte-active-group'); render(); return; }
+  if (action === 'home') { event.preventDefault(); state.screen = 'home'; state.group = null; sessionStorage.removeItem('divida-active-group'); render(); return; }
   if (action === 'reload') { start(); return; }
   if (action === 'new-expense') { state.editing = null; state.screen = 'expense'; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (action === 'back') { await setScreen('group'); return; }
@@ -526,7 +538,7 @@ document.addEventListener('submit', async (event) => {
       state.group = result.group;
       state.groups.unshift({ id: result.group.id, name: result.group.name, participantId: result.group.currentParticipantId, participantName: result.group.currentParticipantName, role: 'admin', participantCount: 1, totalCents: 0 });
       state.group.inviteCode = result.invite.code;
-      sessionStorage.setItem('reparte-active-group', result.group.id);
+      sessionStorage.setItem('divida-active-group', result.group.id);
       state.screen = 'group'; render(); showToast('Grupo criado.');
     } else if (form.dataset.form === 'resolve' || form.dataset.form === 'resolve-modal') {
       const code = String(data.get('code') || '').trim().toUpperCase();
@@ -538,7 +550,7 @@ document.addEventListener('submit', async (event) => {
     } else if (form.dataset.form === 'join') {
       const result = await api('/api/invites/join', { method: 'POST', body: { code: String(data.get('code')), name: String(data.get('name')).trim() } });
       state.group = result.group; state.groups.unshift({ id: result.group.id, name: result.group.name, participantId: result.group.currentParticipantId, participantName: result.group.currentParticipantName, role: 'member', participantCount: result.group.participants.length, totalCents: result.group.totalCents });
-      history.replaceState(null, '', '/'); sessionStorage.setItem('reparte-active-group', result.group.id); state.screen = 'group'; render(); showToast('Você entrou no grupo.');
+      history.replaceState(null, '', '/'); sessionStorage.setItem('divida-active-group', result.group.id); state.screen = 'group'; render(); showToast('Você entrou no grupo.');
     } else if (form.dataset.form === 'expense') {
       const amountCents = moneyToCents(data.get('amount'));
       if (!amountCents) throw new Error('Informe um valor maior que R$ 0,00.');
