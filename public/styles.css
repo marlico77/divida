@@ -218,6 +218,22 @@ h3 { font-size: 15px; line-height: 1.35; letter-spacing: -.16px; font-weight: 70
 .subnav { color: var(--muted); }
 .compact-input { width: 100%; min-height: 43px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .intro { margin-bottom: 20px; }
+.block { display: block; }
+.p-0 { padding: 0; }
+.mt-3 { margin-top: 3px; }
+.mt-4 { margin-top: 4px; }
+.mt-5 { margin-top: 5px; }
+.mt-6 { margin-top: 6px; }
+.mt-11 { margin-top: 11px; }
+.mt-13 { margin-top: 13px; }
+.mt-14 { margin-top: 14px; }
+.mt-15 { margin-top: 15px; }
+.mt-16 { margin-top: 16px; }
+.mt-18 { margin-top: 18px; }
+.btn-hero-light { background: #fff; color: var(--navy); }
+.pill-invite { font-size: 14px; letter-spacing: 1.2px; }
+.pix-cta { width: 100%; text-align: left; }
+.copy-selectable { user-select: all; word-break: break-word; }
 @media (max-width: 365px) {
   .main { padding-right: 15px; padding-left: 15px; }
   .mast { padding-right: 15px; padding-left: 15px; }

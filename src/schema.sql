@@ -20,6 +20,7 @@ PRAGMA foreign_keys = ON;
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
   );
+  CREATE INDEX IF NOT EXISTS device_sessions_expires ON device_sessions(expires_at);
   CREATE TABLE IF NOT EXISTS device_participants (
     device_token_hash TEXT NOT NULL REFERENCES device_sessions(token_hash) ON DELETE CASCADE,
     participant_id TEXT NOT NULL REFERENCES participants(id) ON DELETE CASCADE,

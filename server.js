@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash, randomBytes, randomUUID, createCipheriv, createDecipheriv } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
 import { openDatabase } from './src/database.js';
 import { pixKeyError } from './public/pix-validation.js';
 
@@ -17,9 +17,16 @@ function encryptionKey() {
     if (!/^[0-9a-f]{64}$/i.test(supplied)) throw new Error('DIVIDA_ENCRYPTION_KEY precisa ter exatamente 64 caracteres hexadecimais.');
     return Buffer.from(supplied, 'hex');
   }
-  if (process.env.NODE_ENV === 'production') throw new Error('Defina DIVIDA_ENCRYPTION_KEY antes de iniciar em producao.');
+  if (process.env.NODE_ENV === 'production' || process.env.DIVIDA_DB_HOST) {
+    throw new Error('Defina DIVIDA_ENCRYPTION_KEY antes de iniciar em producao ou com banco externo.');
+  }
   const keyPath = path.join(DATA, '.encryption-key');
-  try { return Buffer.from(fs.readFileSync(keyPath, 'utf8').trim(), 'hex'); }
+  const readKeyFile = () => {
+    const raw = fs.readFileSync(keyPath, 'utf8').trim();
+    if (!/^[0-9a-f]{64}$/i.test(raw)) throw new Error('Arquivo data/.encryption-key invalido.');
+    return Buffer.from(raw, 'hex');
+  };
+  try { return readKeyFile(); }
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
     const key = randomBytes(32);
@@ -30,7 +37,7 @@ function encryptionKey() {
       return key;
     } catch (writeError) {
       if (writeError.code !== 'EEXIST') throw writeError;
-      return Buffer.from(fs.readFileSync(keyPath, 'utf8').trim(), 'hex');
+      return readKeyFile();
     }
   }
 }
@@ -47,10 +54,18 @@ dbReady.catch((error) => {
 
 const categories = new Set(['Mercado', 'Alimentação', 'Transporte', 'Hospedagem', 'Lazer', 'Outros']);
 const keyTypes = new Set(['CPF', 'CNPJ', 'Celular', 'E-mail', 'Aleatória']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const INVITE_CODE_RE = /^([A-F0-9]{18}|[A-F0-9]{32})$/;
+const MAX_PARTICIPANTS_PER_GROUP = 100;
+const MAX_EXPENSES_PER_GROUP = 2000;
+const MAX_GROUPS_PER_SESSION = 50;
+const MAX_RATE_BUCKETS = 10_000;
+const ORIGIN_SECRET = process.env.DIVIDA_ORIGIN_SECRET ? Buffer.from(process.env.DIVIDA_ORIGIN_SECRET, 'utf8') : null;
 const now = () => new Date().toISOString();
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const newToken = (length = 32) => randomBytes(length).toString('base64url');
-const inviteCode = () => randomBytes(9).toString('hex').toUpperCase();
+const inviteCode = () => randomBytes(16).toString('hex').toUpperCase();
+const isUuid = (value) => typeof value === 'string' && UUID_RE.test(value);
 const requestIsHttps = (req) => Boolean(req.socket.encrypted) || (process.env.TRUST_PROXY === '1' && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https');
 const clampText = (value, min, max, label) => {
   if (typeof value !== 'string') throw httpError(400, `${label} e obrigatorio.`);
@@ -59,30 +74,53 @@ const clampText = (value, min, max, label) => {
   return result;
 };
 function httpError(status, message) { const error = new Error(message); error.status = status; return error; }
-function encrypt(value) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', DATA_KEY, iv);
-  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-  return `v1.${iv.toString('base64url')}.${cipher.getAuthTag().toString('base64url')}.${encrypted.toString('base64url')}`;
+function verifyOriginSecret(req) {
+  if (!ORIGIN_SECRET) return true;
+  const supplied = req.headers['x-divida-origin-auth'];
+  if (typeof supplied !== 'string') return false;
+  const buf = Buffer.from(supplied, 'utf8');
+  return buf.length === ORIGIN_SECRET.length && timingSafeEqual(buf, ORIGIN_SECRET);
 }
-function decrypt(value) {
-  const [version, iv, tag, data] = value.split('.');
-  if (version !== 'v1' || !iv || !tag || !data) throw new Error('Registro Pix criptografado invalido.');
-  const decipher = createDecipheriv('aes-256-gcm', DATA_KEY, Buffer.from(iv, 'base64url'));
-  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+function encrypt(value, aad = '') {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', DATA_KEY, iv, { authTagLength: 16 });
+  if (aad) cipher.setAAD(Buffer.from(aad, 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  const version = aad ? 'v2' : 'v1';
+  return `${version}.${iv.toString('base64url')}.${cipher.getAuthTag().toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+function decrypt(value, aad = '') {
+  if (typeof value !== 'string') throw new Error('Registro Pix criptografado invalido.');
+  const parts = value.split('.');
+  if (parts.length !== 4) throw new Error('Registro Pix criptografado invalido.');
+  const [version, iv, tag, data] = parts;
+  if ((version !== 'v1' && version !== 'v2') || !iv || !tag || !data) throw new Error('Registro Pix criptografado invalido.');
+  const ivBuf = Buffer.from(iv, 'base64url');
+  const tagBuf = Buffer.from(tag, 'base64url');
+  if (ivBuf.length !== 12 || tagBuf.length !== 16) throw new Error('Registro Pix criptografado invalido.');
+  const decipher = createDecipheriv('aes-256-gcm', DATA_KEY, ivBuf, { authTagLength: 16 });
+  if (version === 'v2') decipher.setAAD(Buffer.from(aad, 'utf8'));
+  decipher.setAuthTag(tagBuf);
   return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
 }
 const transact = (callback) => db.transact(callback);
 
 const ipWindows = new Map();
+setInterval(() => {
+  const cutoff = Date.now() - 120_000;
+  for (const [id, item] of ipWindows) if (item.start < cutoff) ipWindows.delete(id);
+}, 60_000).unref();
 function clientIp(req) {
   if (process.env.TRUST_PROXY === '1') {
     const cf = req.headers['cf-connecting-ip'];
-    if (typeof cf === 'string' && cf.trim()) return cf.trim();
+    if (typeof cf === 'string' && cf.trim()) return cf.trim().slice(0, 64);
     const xff = req.headers['x-forwarded-for'];
-    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+    if (typeof xff === 'string' && xff.trim()) {
+      const parts = xff.split(',').map((item) => item.trim()).filter(Boolean);
+      if (parts.length) return parts[parts.length - 1].slice(0, 64);
+    }
   }
-  return req.socket.remoteAddress || 'local';
+  return (req.socket.remoteAddress || 'local').slice(0, 64);
 }
 function rateLimit(req, key, max = 30) {
   const time = Date.now();
@@ -91,40 +129,46 @@ function rateLimit(req, key, max = 30) {
   let bucket = ipWindows.get(bucketKey);
   if (!bucket || time - bucket.start > 60_000) bucket = { start: time, count: 0 };
   bucket.count += 1;
+  if (!ipWindows.has(bucketKey) && ipWindows.size >= MAX_RATE_BUCKETS) {
+    const oldest = ipWindows.keys().next().value;
+    if (oldest !== undefined) ipWindows.delete(oldest);
+  }
   ipWindows.set(bucketKey, bucket);
   if (bucket.count > max) throw httpError(429, 'Muitas tentativas. Aguarde um minuto e tente novamente.');
-  if (ipWindows.size > 2000) for (const [id, item] of ipWindows) if (time - item.start > 120_000) ipWindows.delete(id);
 }
 function cookies(req) {
-  const result = {};
-  for (const part of (req.headers.cookie || '').split(';')) {
+  const result = Object.create(null);
+  const raw = req.headers.cookie || '';
+  if (raw.length > 8192) return result;
+  for (const part of raw.split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) { const key = part.slice(0, i).trim(); try { result[key] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* malformed cookie */ } }
+    if (i > 0) {
+      const key = part.slice(0, i).trim();
+      if (key === 'divida_sid') {
+        try { result[key] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* malformed cookie */ }
+        break;
+      }
+    }
   }
   return result;
 }
-function setSessionCookie(req, res, token, previousName = '') {
-  const secure = requestIsHttps(req) ? '; Secure' : '';
-  const headers = [`divida_sid=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure}`];
-  if (previousName && previousName !== 'divida_sid' && /^[A-Za-z0-9_-]+$/.test(previousName))
-    headers.push(`${previousName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
-  res.setHeader('Set-Cookie', headers);
+function setSessionCookie(req, res, token) {
+  const secure = (requestIsHttps(req) || process.env.NODE_ENV === 'production') ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `divida_sid=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure}`);
 }
-async function readSession(req, res) {
-  const jar = cookies(req);
-  const candidates = [['divida_sid', jar.divida_sid], ...Object.entries(jar).filter(([name]) => name !== 'divida_sid')];
-  for (const [name, token] of candidates) {
-    if (!token || token.length > 128) continue;
-    const hash = digest(token);
-    const row = await db.prepare('SELECT token_hash FROM device_sessions WHERE token_hash = ? AND expires_at > ?').get(hash, now());
-    if (!row) continue;
-    if (name !== 'divida_sid' && res) setSessionCookie(req, res, token, name);
-    return { hash };
-  }
-  return null;
+function clearSessionCookie(req, res) {
+  const secure = (requestIsHttps(req) || process.env.NODE_ENV === 'production') ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `divida_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+}
+async function readSession(req) {
+  const token = cookies(req).divida_sid;
+  if (!token || token.length > 128) return null;
+  const hash = digest(token);
+  const row = await db.prepare('SELECT token_hash FROM device_sessions WHERE token_hash = ? AND expires_at > ?').get(hash, now());
+  return row ? { hash } : null;
 }
 async function ensureSession(req, res) {
-  const old = await readSession(req, res);
+  const old = await readSession(req);
   if (old) return old;
   const token = newToken();
   const hash = digest(token);
@@ -133,27 +177,39 @@ async function ensureSession(req, res) {
   setSessionCookie(req, res, token);
   return { hash };
 }
-async function requireDevice(req, res) {
-  const session = await readSession(req, res);
+async function requireDevice(req) {
+  const session = await readSession(req);
   if (!session) throw httpError(401, 'Sua sessão não está disponível. Entre no grupo novamente pelo convite.');
   return session;
 }
 async function requireMember(session, groupId) {
+  if (!isUuid(groupId)) throw httpError(404, 'Grupo não encontrado.');
   const member = await db.prepare(`SELECT p.id, p.name, p.role, p.group_id AS groupId
     FROM device_participants dp JOIN participants p ON p.id = dp.participant_id
     JOIN groups g ON g.id = p.group_id
-    WHERE dp.device_token_hash = ? AND p.group_id = ? AND g.archived_at IS NULL`).get(session.hash, groupId);
+    WHERE dp.device_token_hash = ? AND p.group_id = ? AND g.archived_at IS NULL
+    ORDER BY p.created_at, p.id`).get(session.hash, groupId);
   if (!member) throw httpError(403, 'Este dispositivo não tem acesso a esse grupo.');
   return member;
 }
 function requireAdmin(member) { if (member.role !== 'admin') throw httpError(403, 'Somente o administrador pode fazer isso.'); }
 function isSameOrigin(req) {
-  const origin = req.headers.origin;
-  if (!origin) return true;
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return false;
   const host = req.headers.host;
+  if (!host) return false;
   const protocol = requestIsHttps(req) ? 'https:' : 'http:';
-  try { return new URL(origin).host === host && new URL(origin).protocol === protocol; }
-  catch { return false; }
+  const origin = req.headers.origin;
+  if (origin) {
+    try { return new URL(origin).host === host && new URL(origin).protocol === protocol; }
+    catch { return false; }
+  }
+  const referer = req.headers.referer;
+  if (referer) {
+    try { return new URL(referer).host === host && new URL(referer).protocol === protocol; }
+    catch { return false; }
+  }
+  return false;
 }
 async function readJson(req) {
   const type = req.headers['content-type'] || '';
@@ -167,9 +223,27 @@ async function readJson(req) {
   try { const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw new Error(); return parsed; }
   catch { throw httpError(400, 'Os dados enviados não formam um JSON válido.'); }
 }
-function json(res, status, body) {
+function securityHeaders(req) {
+  const headers = {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()'
+  };
+  if (requestIsHttps(req) || process.env.NODE_ENV === 'production') {
+    headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  }
+  return headers;
+}
+function json(req, res, status, body) {
   const encoded = Buffer.from(JSON.stringify(body));
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': encoded.length, 'Cache-Control': 'no-store' });
+  res.writeHead(status, {
+    ...securityHeaders(req),
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': encoded.length,
+    'Cache-Control': 'no-store'
+  });
   res.end(encoded);
 }
 function buildSettlement(participants, expenses) {
@@ -242,9 +316,9 @@ async function parseExpense(body, groupId) {
   const amountCents = body.amountCents;
   if (!Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 100_000_000_000) throw httpError(400, 'Informe um valor em centavos válido.');
   if (typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date) || Number.isNaN(Date.parse(`${body.date}T00:00:00.000Z`)) || new Date(`${body.date}T00:00:00.000Z`).toISOString().slice(0, 10) !== body.date) throw httpError(400, 'Informe uma data válida.');
-  const payerId = typeof body.payerId === 'string' ? body.payerId : '';
-  const participantIds = Array.isArray(body.participantIds) ? [...new Set(body.participantIds.filter((id) => typeof id === 'string'))] : [];
-  if (!payerId || participantIds.length < 1 || participantIds.length > 100) throw httpError(400, 'Selecione quem pagou e pelo menos uma pessoa para dividir.');
+  const payerId = isUuid(body.payerId) ? body.payerId : '';
+  const participantIds = Array.isArray(body.participantIds) ? [...new Set(body.participantIds.filter((id) => isUuid(id)))] : [];
+  if (!payerId || participantIds.length < 1 || participantIds.length > MAX_PARTICIPANTS_PER_GROUP) throw httpError(400, 'Selecione quem pagou e pelo menos uma pessoa para dividir.');
   const valid = (await db.prepare('SELECT id FROM participants WHERE group_id = ? AND id IN (' + [...new Set([payerId, ...participantIds])].map(() => '?').join(',') + ')')
     .all(groupId, ...new Set([payerId, ...participantIds]))).map((row) => row.id);
   if (valid.length !== new Set([payerId, ...participantIds]).size) throw httpError(400, 'Uma das pessoas selecionadas não pertence a este grupo.');
@@ -257,11 +331,18 @@ async function parseExpense(body, groupId) {
 
 async function handleApi(req, res, url) {
   const method = req.method || 'GET';
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !isSameOrigin(req)) throw httpError(403, 'Origem não autorizada.');
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) rateLimit(req, 'writes', 120);
-  const parts = url.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw httpError(405, 'Método não permitido.');
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    if (!isSameOrigin(req)) throw httpError(403, 'Origem não autorizada.');
+    rateLimit(req, 'writes', 120);
+  } else {
+    rateLimit(req, 'reads', 180);
+  }
+  let parts;
+  try { parts = url.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part)); }
+  catch { throw httpError(400, 'Caminho inválido.'); }
   const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readJson(req) : {};
-  const session = method === 'POST' && ['/api/groups', '/api/invites/join', '/api/invites/resolve'].includes(url.pathname) ? null : await requireDevice(req, res);
+  const session = method === 'POST' && ['/api/groups', '/api/invites/join', '/api/invites/resolve', '/api/session/logout'].includes(url.pathname) ? null : await requireDevice(req);
 
   if (method === 'GET' && url.pathname === '/api/session') {
     const groups = await db.prepare(`SELECT g.id, g.name, g.created_at AS createdAt, p.id AS participantId, p.name AS participantName, p.role,
@@ -271,12 +352,23 @@ async function handleApi(req, res, url) {
       JOIN groups g ON g.id = p.group_id
       WHERE dp.device_token_hash = ? AND g.archived_at IS NULL
       ORDER BY g.created_at DESC`).all(session.hash);
-    return json(res, 200, { groups });
+    return json(req, res, 200, { groups });
+  }
+  if (method === 'POST' && url.pathname === '/api/session/logout') {
+    const current = await readSession(req);
+    if (current) await db.prepare('DELETE FROM device_sessions WHERE token_hash = ?').run(current.hash);
+    clearSessionCookie(req, res);
+    return json(req, res, 200, { loggedOut: true });
   }
   if (method === 'POST' && url.pathname === '/api/groups') {
+    rateLimit(req, 'create-group', 10);
     const name = clampText(body.name, 2, 80, 'O nome do grupo');
     const participantName = clampText(body.participantName, 1, 60, 'Seu nome');
     const device = await ensureSession(req, res);
+    const countRow = await db.prepare(`SELECT COUNT(DISTINCT p.group_id) AS total
+      FROM device_participants dp JOIN participants p ON p.id = dp.participant_id
+      JOIN groups g ON g.id = p.group_id WHERE dp.device_token_hash = ? AND g.archived_at IS NULL`).get(device.hash);
+    if (Number(countRow?.total || 0) >= MAX_GROUPS_PER_SESSION) throw httpError(400, 'Limite máximo de grupos atingido para este dispositivo.');
     const groupId = randomUUID(); const participantId = randomUUID(); const timestamp = now();
     const invite = await transact(async () => {
       await db.prepare('INSERT INTO groups (id, name, created_at) VALUES (?,?,?)').run(groupId, name, timestamp);
@@ -284,45 +376,47 @@ async function handleApi(req, res, url) {
       await db.prepare('INSERT INTO device_participants (device_token_hash, participant_id) VALUES (?,?)').run(device.hash, participantId);
       return await makeInvite(groupId, participantId);
     });
-    return json(res, 201, { group: await groupDetail(groupId, { id: participantId, name: participantName, role: 'admin' }), invite });
+    return json(req, res, 201, { group: await groupDetail(groupId, { id: participantId, name: participantName, role: 'admin' }), invite });
   }
   if (method === 'POST' && url.pathname === '/api/invites/resolve') {
     rateLimit(req, 'invite-resolve', 25);
     const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
-    if (!/^[A-F0-9]{18}$/.test(code)) throw httpError(404, 'Convite inválido ou expirado.');
-    const invite = await db.prepare(`SELECT i.group_id AS groupId, g.name,
+    if (!INVITE_CODE_RE.test(code)) throw httpError(404, 'Convite inválido ou expirado.');
+    const invite = await db.prepare(`SELECT g.name,
       (SELECT COUNT(*) FROM participants p WHERE p.group_id = g.id) AS participantCount
       FROM invites i JOIN groups g ON g.id = i.group_id
       WHERE i.code_hash = ? AND i.expires_at > ? AND i.revoked_at IS NULL AND g.archived_at IS NULL`).get(digest(code), now());
     if (!invite) throw httpError(404, 'Convite inválido ou expirado.');
-    return json(res, 200, { invite });
+    return json(req, res, 200, { invite });
   }
   if (method === 'POST' && url.pathname === '/api/invites/join') {
     rateLimit(req, 'invite-join', 12);
     const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
     const participantName = clampText(body.name, 1, 60, 'Seu nome');
-    if (!/^[A-F0-9]{18}$/.test(code)) throw httpError(404, 'Convite inválido ou expirado.');
-    const invite = await db.prepare(`SELECT i.group_id AS groupId FROM invites i JOIN groups g ON g.id = i.group_id
-      WHERE i.code_hash = ? AND i.expires_at > ? AND i.revoked_at IS NULL AND g.archived_at IS NULL`).get(digest(code), now());
-    if (!invite) throw httpError(404, 'Convite inválido ou expirado.');
+    if (!INVITE_CODE_RE.test(code)) throw httpError(404, 'Convite inválido ou expirado.');
     const device = await ensureSession(req, res);
-    const existingParticipant = await db.prepare(`SELECT p.id, p.name FROM device_participants dp
-      JOIN participants p ON p.id = dp.participant_id WHERE dp.device_token_hash = ? AND p.group_id = ?`)
-      .get(device.hash, invite.groupId);
-    if (existingParticipant) throw httpError(409, `Este dispositivo já participa do grupo como ${existingParticipant.name}.`);
     const participantId = randomUUID();
     const group = await transact(async () => {
+      const invite = await db.prepare(`SELECT i.group_id AS groupId FROM invites i JOIN groups g ON g.id = i.group_id
+        WHERE i.code_hash = ? AND i.expires_at > ? AND i.revoked_at IS NULL AND g.archived_at IS NULL`).get(digest(code), now());
+      if (!invite) throw httpError(404, 'Convite inválido ou expirado.');
+      const existingParticipant = await db.prepare(`SELECT p.id, p.name FROM device_participants dp
+        JOIN participants p ON p.id = dp.participant_id WHERE dp.device_token_hash = ? AND p.group_id = ?`)
+        .get(device.hash, invite.groupId);
+      if (existingParticipant) throw httpError(409, `Este dispositivo já participa do grupo como ${existingParticipant.name}.`);
+      const pCount = await db.prepare('SELECT COUNT(*) AS total FROM participants WHERE group_id = ?').get(invite.groupId);
+      if (Number(pCount?.total || 0) >= MAX_PARTICIPANTS_PER_GROUP) throw httpError(400, 'Este grupo atingiu o limite máximo de participantes.');
       await db.prepare('INSERT INTO participants (id, group_id, name, role, created_at) VALUES (?,?,?,\'member\',?)').run(participantId, invite.groupId, participantName, now());
       await db.prepare('INSERT INTO device_participants (device_token_hash, participant_id) VALUES (?,?)').run(device.hash, participantId);
       return await groupDetail(invite.groupId, { id: participantId, name: participantName, role: 'member' });
     });
-    return json(res, 201, { group });
+    return json(req, res, 201, { group });
   }
   if (parts[0] !== 'api' || parts[1] !== 'groups' || !parts[2]) throw httpError(404, 'Rota não encontrada.');
   const groupId = parts[2];
   const member = await requireMember(session, groupId);
 
-  if (method === 'GET' && parts.length === 3) return json(res, 200, { group: await groupDetail(groupId, member) });
+  if (method === 'GET' && parts.length === 3) return json(req, res, 200, { group: await groupDetail(groupId, member) });
   if (method === 'POST' && parts.length === 4 && parts[3] === 'invites') {
     requireAdmin(member);
     const invite = await transact(async () => {
@@ -330,14 +424,16 @@ async function handleApi(req, res, url) {
       if (active.length >= 5) await db.prepare('UPDATE invites SET revoked_at = ? WHERE code_hash = ?').run(now(), active[0].code_hash);
       return await makeInvite(groupId, member.id);
     });
-    return json(res, 201, { invite });
+    return json(req, res, 201, { invite });
   }
   if (method === 'PATCH' && parts.length === 4 && parts[3] === 'profile') {
     const name = clampText(body.name, 1, 60, 'Seu nome');
     await db.prepare('UPDATE participants SET name = ? WHERE id = ? AND group_id = ?').run(name, member.id, groupId);
-    return json(res, 200, { participant: { id: member.id, name } });
+    return json(req, res, 200, { participant: { id: member.id, name } });
   }
   if (method === 'POST' && parts.length === 4 && parts[3] === 'expenses') {
+    const eCount = await db.prepare('SELECT COUNT(*) AS total FROM expenses WHERE group_id = ?').get(groupId);
+    if (Number(eCount?.total || 0) >= MAX_EXPENSES_PER_GROUP) throw httpError(400, 'Este grupo atingiu o limite máximo de despesas.');
     const expense = await parseExpense(body, groupId); const id = randomUUID(); const timestamp = now();
     await transact(async () => {
       await db.prepare(`INSERT INTO expenses (id, group_id, payer_id, created_by, description, category, amount_cents, expense_date, created_at, updated_at)
@@ -345,10 +441,11 @@ async function handleApi(req, res, url) {
       const insertShare = await db.prepare('INSERT INTO expense_shares (expense_id, participant_id, share_cents) VALUES (?,?,?)');
       for (const share of expense.shares) await insertShare.run(id, share.participantId, share.shareCents);
     });
-    return json(res, 201, { expense: { id, ...expense } });
+    return json(req, res, 201, { expense: { id, ...expense } });
   }
   if (parts[3] === 'expenses' && parts.length === 5 && method === 'PATCH') {
     const expenseId = parts[4];
+    if (!isUuid(expenseId)) throw httpError(404, 'Despesa não encontrada.');
     const existing = await db.prepare('SELECT id, created_by AS createdBy FROM expenses WHERE id = ? AND group_id = ?').get(expenseId, groupId);
     if (!existing) throw httpError(404, 'Despesa não encontrada.');
     if (existing.createdBy !== member.id && member.role !== 'admin') throw httpError(403, 'Você só pode editar despesas que registrou.');
@@ -360,22 +457,25 @@ async function handleApi(req, res, url) {
       const insertShare = await db.prepare('INSERT INTO expense_shares (expense_id, participant_id, share_cents) VALUES (?,?,?)');
       for (const share of expense.shares) await insertShare.run(expenseId, share.participantId, share.shareCents);
     });
-    return json(res, 200, { expense: { id: expenseId, ...expense } });
+    return json(req, res, 200, { expense: { id: expenseId, ...expense } });
   }
   if (parts[3] === 'expenses' && parts.length === 5 && method === 'DELETE') {
+    if (!isUuid(parts[4])) throw httpError(404, 'Despesa não encontrada.');
     const expense = await db.prepare('SELECT id, created_by AS createdBy FROM expenses WHERE id = ? AND group_id = ?').get(parts[4], groupId);
     if (!expense) throw httpError(404, 'Despesa não encontrada.');
     if (expense.createdBy !== member.id && member.role !== 'admin') throw httpError(403, 'Você só pode excluir despesas que registrou.');
     await db.prepare('DELETE FROM expenses WHERE id = ?').run(expense.id);
-    return json(res, 200, { deleted: true });
+    return json(req, res, 200, { deleted: true });
   }
   if (parts[3] === 'pix' && parts.length === 5 && method === 'GET') {
+    if (!isUuid(parts[4])) throw httpError(404, 'Participante não encontrado.');
     const recipient = await db.prepare('SELECT id, name FROM participants WHERE id = ? AND group_id = ?').get(parts[4], groupId);
     if (!recipient) throw httpError(404, 'Participante não encontrado.');
     const pix = await db.prepare(`SELECT holder_name AS holderName, bank_name AS bankName, key_type AS keyType, encrypted_key AS encryptedKey
       FROM pix_details WHERE participant_id = ?`).get(recipient.id);
     if (!pix) throw httpError(404, 'Este participante ainda não cadastrou uma chave Pix.');
-    return json(res, 200, { pix: { ...pix, key: decrypt(pix.encryptedKey), encryptedKey: undefined, participantName: recipient.name } });
+    const aad = `${groupId}:${recipient.id}:${pix.keyType}`;
+    return json(req, res, 200, { pix: { ...pix, key: decrypt(pix.encryptedKey, aad), encryptedKey: undefined, participantName: recipient.name } });
   }
   if (method === 'PUT' && parts.length === 4 && parts[3] === 'pix') {
     const holderName = clampText(body.holderName, 1, 100, 'O nome do titular');
@@ -386,14 +486,15 @@ async function handleApi(req, res, url) {
     const keyError = pixKeyError(keyType, key);
     if (keyError) throw httpError(400, keyError);
     const timestamp = now();
+    const aad = `${groupId}:${member.id}:${keyType}`;
     await db.prepare(`REPLACE INTO pix_details (participant_id, holder_name, bank_name, key_type, encrypted_key, updated_at)
       VALUES (?,?,?,?,?,?)`)
-      .run(member.id, holderName, bankName, keyType, encrypt(key), timestamp);
-    return json(res, 200, { saved: true });
+      .run(member.id, holderName, bankName, keyType, encrypt(key, aad), timestamp);
+    return json(req, res, 200, { saved: true });
   }
   if (method === 'DELETE' && parts.length === 4 && parts[3] === 'pix') {
     await db.prepare('DELETE FROM pix_details WHERE participant_id = ?').run(member.id);
-    return json(res, 200, { deleted: true });
+    return json(req, res, 200, { deleted: true });
   }
   throw httpError(404, 'Rota não encontrada.');
 }
@@ -408,6 +509,7 @@ const MIME = new Map([
 function serveStatic(req, res, url) {
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); } catch { throw httpError(400, 'Caminho inválido.'); }
+  if (pathname.includes('\0')) throw httpError(400, 'Caminho inválido.');
   if (pathname === '/') pathname = '/index.html';
   const target = path.resolve(PUBLIC, `.${pathname}`);
   if (!target.startsWith(PUBLIC + path.sep) && target !== PUBLIC) throw httpError(403, 'Acesso negado.');
@@ -416,30 +518,39 @@ function serveStatic(req, res, url) {
     pathname = '/index.html';
   }
   const file = path.resolve(PUBLIC, `.${pathname}`);
+  const noCache = path.extname(file) === '.html' || path.basename(file) === 'sw.js';
   const headers = {
+    ...securityHeaders(req),
     'Content-Type': MIME.get(path.extname(file)) || 'application/octet-stream',
-    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin',
-    'X-Frame-Options': 'DENY', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
-    'Cache-Control': path.extname(file) === '.html' ? 'no-cache' : 'public, max-age=3600'
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+    'Cache-Control': noCache ? 'no-cache' : 'public, max-age=3600'
   };
   res.writeHead(200, headers);
   if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(file).pipe(res);
+  const stream = fs.createReadStream(file);
+  stream.on('error', () => {
+    if (!res.headersSent) res.writeHead(500);
+    res.end();
+  });
+  stream.pipe(res);
 }
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    let url;
+    try { url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`); }
+    catch { throw httpError(400, 'Requisição inválida.'); }
+    if (!url.pathname.startsWith('/.well-known/') && !verifyOriginSecret(req)) {
+      throw httpError(403, 'Acesso direto não permitido.');
+    }
     if (url.pathname.startsWith('/api/')) {
       await dbReady;
-      res.setHeader('X-Content-Type-Options', 'nosniff');
       return await handleApi(req, res, url);
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') throw httpError(405, 'Método não permitido.');
     return serveStatic(req, res, url);
   } catch (error) {
-    if (!res.headersSent) json(res, error.status || 500, { error: error.status ? error.message : 'Não foi possível concluir esta operação.' });
+    if (!res.headersSent) json(req, res, error.status || 500, { error: error.status ? error.message : 'Não foi possível concluir esta operação.' });
     else res.end();
     if (!error.status) console.error(error);
   }
@@ -448,10 +559,21 @@ server.requestTimeout = 15_000;
 server.headersTimeout = 10_000;
 server.keepAliveTimeout = 5_000;
 const port = Number(process.env.PORT || 3000);
-server.listen(port, process.env.HOST || '0.0.0.0', () => {
+const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+async function cleanupExpired() {
+  try {
+    await dbReady;
+    const timestamp = now();
+    await db.prepare('DELETE FROM device_sessions WHERE expires_at <= ?').run(timestamp);
+    await db.prepare('DELETE FROM invites WHERE expires_at <= ? OR revoked_at IS NOT NULL').run(timestamp);
+  } catch { /* ignore cleanup errors */ }
+}
+setInterval(cleanupExpired, 6 * 60 * 60 * 1000).unref();
+server.listen(port, host, () => {
   console.log(`Divida em http://localhost:${port}`);
   dbReady.then((instance) => {
     console.log(instance.kind === 'sqlite' ? `SQLite: ${instance.path}` : 'MariaDB conectado.');
+    cleanupExpired();
   }).catch(() => {});
   if (process.env.NODE_ENV !== 'production') console.warn('Modo local: proteja o computador e a pasta data/ com backup.');
 });

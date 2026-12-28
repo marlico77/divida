@@ -5,8 +5,17 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 export async function openDatabase(root) {
   if (process.env.DIVIDA_DB_HOST) {
     const mysql = await import('mysql2/promise');
+    const host = process.env.DIVIDA_DB_HOST;
+    const isLoopback = ['localhost', '127.0.0.1', '::1'].includes(host);
+    const useSsl = process.env.DIVIDA_DB_SSL === '1' || (!isLoopback && process.env.DIVIDA_DB_SSL !== '0');
+    const ssl = useSsl
+      ? {
+          rejectUnauthorized: true,
+          ...(process.env.DIVIDA_DB_SSL_CA ? { ca: fs.readFileSync(process.env.DIVIDA_DB_SSL_CA, 'utf8') } : {})
+        }
+      : undefined;
     const pool = mysql.createPool({
-      host: process.env.DIVIDA_DB_HOST,
+      host,
       port: Number(process.env.DIVIDA_DB_PORT || 3306),
       user: process.env.DIVIDA_DB_USER,
       password: process.env.DIVIDA_DB_PASSWORD,
@@ -15,7 +24,13 @@ export async function openDatabase(root) {
       timezone: 'Z',
       dateStrings: true,
       decimalNumbers: true,
-      connectionLimit: 5
+      multipleStatements: false,
+      connectTimeout: 5000,
+      waitForConnections: true,
+      connectionLimit: 5,
+      queueLimit: 50,
+      enableKeepAlive: true,
+      ...(ssl ? { ssl } : {})
     });
     const context = new AsyncLocalStorage();
     const schema = fs.readFileSync(path.join(root, 'src', 'schema-mariadb.sql'), 'utf8');
@@ -47,6 +62,7 @@ export async function openDatabase(root) {
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(dbPath);
   db.exec(fs.readFileSync(path.join(root, 'src', 'schema.sql'), 'utf8'));
+  let txQueue = Promise.resolve();
   return {
     kind: 'sqlite',
     path: dbPath,
@@ -54,10 +70,23 @@ export async function openDatabase(root) {
       const statement = db.prepare(sql);
       return { get: async (...values) => statement.get(...values), all: async (...values) => statement.all(...values), run: async (...values) => statement.run(...values) };
     },
-    transact: async (callback) => {
-      db.exec('BEGIN IMMEDIATE');
-      try { const result = await callback(); db.exec('COMMIT'); return result; }
-      catch (error) { db.exec('ROLLBACK'); throw error; }
+    transact: (callback) => {
+      const run = async () => {
+        let started = false;
+        try {
+          db.exec('BEGIN IMMEDIATE');
+          started = true;
+          const result = await callback();
+          db.exec('COMMIT');
+          return result;
+        } catch (error) {
+          if (started) { try { db.exec('ROLLBACK'); } catch { /* ignore rollback error */ } }
+          throw error;
+        }
+      };
+      const next = txQueue.then(run, run);
+      txQueue = next.catch(() => {});
+      return next;
     },
     close: () => db.close()
   };

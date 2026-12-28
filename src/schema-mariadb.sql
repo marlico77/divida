@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS participants (
 CREATE TABLE IF NOT EXISTS device_sessions (
   token_hash CHAR(64) PRIMARY KEY,
   created_at VARCHAR(30) NOT NULL,
-  expires_at VARCHAR(30) NOT NULL
+  expires_at VARCHAR(30) NOT NULL,
+  INDEX device_sessions_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS device_participants (
   device_token_hash CHAR(64) NOT NULL,
