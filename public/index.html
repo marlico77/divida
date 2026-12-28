@@ -13,6 +13,12 @@
     <title>Divida — contas divididas</title>
   </head>
   <body>
+    <aside id="install-banner" class="install-banner" aria-label="Instalar o Divida" hidden>
+      <span class="install-mark" aria-hidden="true">↔</span>
+      <div class="install-copy"><strong>Tenha o Divida sempre à mão</strong><span>Instale o app na tela inicial do seu dispositivo.</span></div>
+      <button id="install-app" class="btn btn-primary btn-small" type="button">Instalar</button>
+      <button id="dismiss-install" class="install-dismiss" type="button" aria-label="Agora não">×</button>
+    </aside>
     <div id="app"><div class="boot" role="status" aria-live="polite">Abrindo o Divida…</div></div>
     <dialog id="modal" class="modal"></dialog>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>

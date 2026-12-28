@@ -4,6 +4,9 @@ import { pixKeyError } from '/pix-validation.js';
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#modal');
 const toastEl = document.querySelector('#toast');
+const installBanner = document.querySelector('#install-banner');
+const installButton = document.querySelector('#install-app');
+let deferredInstallPrompt = null;
 const state = { groups: [], group: null, screen: 'home', invite: null, inviteError: '', pix: null, transfer: null, editing: null, busy: false };
 const pixBanks = [
   ['Agibank', 'agibank.com.br'], ['Banco ABC Brasil', 'abcbrasil.com.br'], ['Banco BMG', 'bancobmg.com.br'],
@@ -49,6 +52,47 @@ function bankField() {
 const categories = ['Mercado', 'Alimentação', 'Transporte', 'Hospedagem', 'Lazer', 'Outros'];
 const categoryIcon = { Mercado: 'ShoppingBasket', Alimentação: 'Utensils', Transporte: 'Car', Hospedagem: 'Wallet', Lazer: 'ReceiptText', Outros: 'ReceiptText' };
 let toastTimer;
+
+function isInstalled() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+function updateInstallBanner() {
+  if (!installBanner) return;
+  installBanner.hidden = isInstalled() || sessionStorage.getItem('divida-install-dismissed') === '1';
+}
+function installInstructions() {
+  const ua = navigator.userAgent;
+  let instructions;
+  if (/iphone|ipad|ipod/i.test(ua)) {
+    instructions = 'No Safari, toque em Compartilhar e escolha “Adicionar à Tela de Início”.';
+  } else if (/android/i.test(ua)) {
+    instructions = 'No menu do navegador, toque em “Instalar app” ou “Adicionar à tela inicial”.';
+  } else {
+    instructions = 'No menu do navegador, escolha “Instalar Divida”. Se essa opção não aparecer, use o ícone de instalação na barra de endereço.';
+  }
+  openModal('Instale o Divida', `<p class="dialog-copy">${esc(instructions)}</p>`, 'O app fica disponível direto na tela inicial do dispositivo.');
+}
+installBanner?.querySelector('#dismiss-install')?.addEventListener('click', () => {
+  sessionStorage.setItem('divida-install-dismissed', '1');
+  installBanner.hidden = true;
+});
+installButton?.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) { installInstructions(); return; }
+  deferredInstallPrompt.prompt();
+  const choice = await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  if (choice.outcome === 'accepted') installBanner.hidden = true;
+});
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  updateInstallBanner();
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  installBanner.hidden = true;
+});
+updateInstallBanner();
 
 function icon(name, size = 21, className = '') {
   const nodes = ICONS[name] || ICONS.Info;

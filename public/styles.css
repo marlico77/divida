@@ -56,6 +56,13 @@ h3 { font-size: 15px; line-height: 1.35; letter-spacing: -.16px; font-weight: 70
 .small { font-size: 12px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 27px; font-weight: 700; letter-spacing: -1.3px; color: var(--ink); text-decoration: none; white-space: nowrap; }
 .logo { display: grid; place-items: center; width: 36px; height: 36px; color: #fff; background: var(--blue); border-radius: 12px; }
+.install-banner { position: relative; z-index: 30; display: flex; align-items: center; gap: 12px; width: min(calc(100% - 28px), 760px); margin: 12px auto 0; padding: 11px 12px; border: 1px solid #dbe4fa; border-radius: 15px; background: #f2f6ff; box-shadow: 0 5px 18px #192e6012; }
+.install-banner[hidden] { display: none; }
+.install-mark { display: grid; place-items: center; flex: 0 0 auto; width: 38px; height: 38px; border-radius: 12px; color: #fff; background: var(--blue); font-size: 22px; font-weight: 700; }
+.install-copy { display: grid; flex: 1 1 auto; gap: 3px; min-width: 0; color: var(--ink); font-size: 13px; }
+.install-copy span { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.install-dismiss { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 9px; color: var(--muted); font-size: 24px; line-height: 1; }
+.install-dismiss:hover { background: #e6edff; color: var(--ink); }
 .shell { width: 100%; max-width: 600px; min-height: 100dvh; margin: 0 auto; padding-bottom: 92px; }
 .mast { height: 72px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .mast-action { display: inline-flex; align-items: center; gap: 9px; padding: 0; min-width: 44px; min-height: 44px; }
