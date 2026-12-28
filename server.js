@@ -35,7 +35,15 @@ function encryptionKey() {
   }
 }
 const DATA_KEY = encryptionKey();
-const db = await openDatabase(ROOT);
+let db;
+const dbReady = openDatabase(ROOT).then((instance) => {
+  db = instance;
+  return instance;
+});
+dbReady.catch((error) => {
+  console.error('Erro ao iniciar banco de dados:', error);
+  process.exit(1);
+});
 
 const categories = new Set(['Mercado', 'Alimentação', 'Transporte', 'Hospedagem', 'Lazer', 'Outros']);
 const keyTypes = new Set(['CPF', 'CNPJ', 'Celular', 'E-mail', 'Aleatória']);
@@ -43,7 +51,7 @@ const now = () => new Date().toISOString();
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const newToken = (length = 32) => randomBytes(length).toString('base64url');
 const inviteCode = () => randomBytes(9).toString('hex').toUpperCase();
-const requestIsHttps = (req) => Boolean(req.socket.encrypted) || (process.env.TRUST_PROXY === '1' && req.headers['x-forwarded-proto'] === 'https');
+const requestIsHttps = (req) => Boolean(req.socket.encrypted) || (process.env.TRUST_PROXY === '1' && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https');
 const clampText = (value, min, max, label) => {
   if (typeof value !== 'string') throw httpError(400, `${label} e obrigatorio.`);
   const result = value.trim();
@@ -67,9 +75,18 @@ function decrypt(value) {
 const transact = (callback) => db.transact(callback);
 
 const ipWindows = new Map();
+function clientIp(req) {
+  if (process.env.TRUST_PROXY === '1') {
+    const cf = req.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf.trim()) return cf.trim();
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+  }
+  return req.socket.remoteAddress || 'local';
+}
 function rateLimit(req, key, max = 30) {
   const time = Date.now();
-  const ip = req.socket.remoteAddress || 'local';
+  const ip = clientIp(req);
   const bucketKey = `${ip}:${key}`;
   let bucket = ipWindows.get(bucketKey);
   if (!bucket || time - bucket.start > 60_000) bucket = { start: time, count: 0 };
@@ -415,6 +432,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (url.pathname.startsWith('/api/')) {
+      await dbReady;
       res.setHeader('X-Content-Type-Options', 'nosniff');
       return await handleApi(req, res, url);
     }
@@ -432,10 +450,12 @@ server.keepAliveTimeout = 5_000;
 const port = Number(process.env.PORT || 3000);
 server.listen(port, process.env.HOST || '0.0.0.0', () => {
   console.log(`Divida em http://localhost:${port}`);
-  console.log(db.kind === 'sqlite' ? `SQLite: ${db.path}` : 'MariaDB conectado.');
+  dbReady.then((instance) => {
+    console.log(instance.kind === 'sqlite' ? `SQLite: ${instance.path}` : 'MariaDB conectado.');
+  }).catch(() => {});
   if (process.env.NODE_ENV !== 'production') console.warn('Modo local: proteja o computador e a pasta data/ com backup.');
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
-  server.close(async () => { await db.close(); process.exit(0); });
+  server.close(async () => { if (db) await db.close(); process.exit(0); });
   setTimeout(() => process.exit(1), 5000).unref();
 });

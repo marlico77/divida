@@ -14,6 +14,7 @@ export async function openDatabase(root) {
       charset: 'utf8mb4',
       timezone: 'Z',
       dateStrings: true,
+      decimalNumbers: true,
       connectionLimit: 5
     });
     const context = new AsyncLocalStorage();
